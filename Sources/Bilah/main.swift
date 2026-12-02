@@ -6,8 +6,20 @@ if arguments.count > 1 {
     case "hook":
         ClaudeHook.run()
         exit(0)
+    case "statusline":
+        exit(ClaudeUsage.runStatusLine(Array(arguments.dropFirst(2))))
+    case "notify":
+        exit(ScriptBridge.runNotify(Array(arguments.dropFirst(2))))
+    case "status":
+        exit(ScriptBridge.runStatus(Array(arguments.dropFirst(2))))
+    case "help", "--help", "-h":
+        print(ScriptBridge.usage)
+        exit(0)
     case "hook-config":
         print(HookConfig.json(executable: Bundle.main.executablePath ?? arguments[0]))
+        exit(0)
+    case "config-test":
+        Snapshot.configTest(URL(fileURLWithPath: arguments[2]))
         exit(0)
     case "edit-bench":
         Snapshot.editBench()

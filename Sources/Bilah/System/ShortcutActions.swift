@@ -18,7 +18,7 @@ enum BuiltinAction: String, CaseIterable, Codable {
     case volume, mute, previous, playPause, next
     case missionControl, appExpose, showDesktop, apps
     case spotlight, siri, screenshot, notificationCenter, controlCenter, lockScreen, sleep, screenSaver
-    case inputSource, emoji, keepAwake, game
+    case inputSource, emoji, keepAwake, game, colorPicker
 
     var title: String {
         switch self {
@@ -47,6 +47,7 @@ enum BuiltinAction: String, CaseIterable, Codable {
         case .emoji: "Emoji & simbol"
         case .keepAwake: "Kafein (Mac tetap melek)"
         case .game: "Game: Kejar Camilan"
+        case .colorPicker: "Pemilih warna layar"
         }
     }
 
@@ -77,6 +78,7 @@ enum BuiltinAction: String, CaseIterable, Codable {
         case .emoji: "face.smiling"
         case .keepAwake: "cup.and.saucer.fill"
         case .game: "gamecontroller.fill"
+        case .colorPicker: "eyedropper.halffull"
         }
     }
 
@@ -87,7 +89,7 @@ enum BuiltinAction: String, CaseIterable, Codable {
         case .missionControl, .appExpose, .showDesktop, .apps: .windows
         case .spotlight, .siri, .screenshot, .notificationCenter, .controlCenter, .lockScreen, .sleep, .screenSaver,
              .inputSource: .system
-        case .emoji, .keepAwake, .game: .extra
+        case .emoji, .keepAwake, .game, .colorPicker: .extra
         }
     }
 
@@ -116,6 +118,7 @@ enum BuiltinAction: String, CaseIterable, Codable {
         case .darkMode: Theme.violet
         case .keepAwake: Theme.coral
         case .game: Theme.violet
+        case .colorPicker: Theme.teal
         default: Theme.text
         }
     }
@@ -143,6 +146,8 @@ enum ShortcutAction: Codable, Hashable {
     case shortcut(name: String)
     /// Perintah shell milik pengguna (zsh), dijalankan di folder `directory` (boleh kosong).
     case command(name: String, script: String, directory: String)
+    /// Teks tersimpan yang ditempel ke aplikasi aktif; `enter` = tekan Return setelahnya (mis. prompt Claude).
+    case snippet(name: String, text: String, enter: Bool)
 
     var id: String {
         switch self {
@@ -150,6 +155,7 @@ enum ShortcutAction: Codable, Hashable {
         case .app(let path): "app:\(path)"
         case .shortcut(let name): "shortcut:\(name)"
         case .command(let name, let script, _): "command:\(name)|\(script)"
+        case .snippet(let name, let text, let enter): "snippet:\(name)|\(enter)|\(text)"
         }
     }
 
@@ -159,6 +165,7 @@ enum ShortcutAction: Codable, Hashable {
         case .app(let path): FileManager.default.displayName(atPath: path).replacingOccurrences(of: ".app", with: "")
         case .shortcut(let name): name
         case .command(let name, _, _): name
+        case .snippet(let name, _, _): name
         }
     }
 
@@ -168,6 +175,7 @@ enum ShortcutAction: Codable, Hashable {
         case .app: "Aplikasi"
         case .shortcut: "Shortcut"
         case .command: "Perintah"
+        case .snippet: "Snippet"
         }
     }
 
@@ -180,7 +188,7 @@ enum ShortcutAction: Codable, Hashable {
         switch self {
         case .builtin(let b): b.isAvailable
         case .app(let path): FileManager.default.fileExists(atPath: path)
-        case .shortcut, .command: true
+        case .shortcut, .command, .snippet: true
         }
     }
 }
@@ -254,6 +262,9 @@ struct ShortcutStates {
 final class ShortcutRunner {
     var onOpenSlider: ((SliderKind) -> Void)?
     var onOpenGame: (() -> Void)?
+    /// Warna dari pemilih warna (nil = dibatalkan).
+    var onColorPicked: ((NSColor) -> Void)?
+    private var sampler: NSColorSampler?
 
     /// false = gagal, biasanya karena izin Aksesibilitas belum ada (dialognya sudah diminta).
     @discardableResult
@@ -267,6 +278,13 @@ final class ShortcutRunner {
             return true
         case .command(let name, let script, let directory):
             CommandRunner.shared.run(id: action.id, name: name, script: script, directory: directory)
+            return true
+        case .snippet(_, let text, let enter):
+            guard SystemActions.hasAccessibility else {
+                SystemActions.requestAccessibility()
+                return false
+            }
+            SnippetPaster.paste(SnippetPaster.expand(text), enter: enter)
             return true
         case .builtin(let b):
             if b.needsAccessibility && !SystemActions.hasAccessibility {
@@ -306,6 +324,13 @@ final class ShortcutRunner {
         case .screenSaver: SystemShortcuts.openApp("/System/Library/CoreServices/ScreenSaverEngine.app")
         case .inputSource: InputSources.selectNext()
         case .game: onOpenGame?()
+        case .colorPicker:
+            let s = NSColorSampler()
+            sampler = s
+            s.show { [weak self] color in
+                self?.sampler = nil
+                if let color { self?.onColorPicked?(color) }
+            }
         case .brightness, .keyboardBrightness, .volume: break
         }
         return true

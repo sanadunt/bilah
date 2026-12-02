@@ -44,6 +44,8 @@ struct ClaudeSession: Codable, Equatable {
     /// Aplikasi tempat sesi berjalan (Terminal, iTerm, VS Code, app Claude), untuk dibuka saat diketuk.
     var appPID: Int32?
     var appBundle: String?
+    /// Folder kerja sesi (path lengkap), untuk branch git.
+    var cwd: String?
 }
 
 /// Satu file JSON per sesi Claude Code. Ditulis oleh `Bilah hook`, dibaca widget tiap detik.
@@ -99,7 +101,8 @@ enum ClaudeStore {
 }
 
 /// Mode `Bilah hook`: dipanggil Claude Code lewat hooks, baca JSON dari stdin, tulis status sesi.
-/// Tidak pernah mencetak apa pun dan selalu keluar dengan kode 0, jadi tidak bisa memblokir tool.
+/// Selalu keluar dengan kode 0. Hanya PermissionRequest (kalau jawab-dari-Touch-Bar dipasang) yang menunggu
+/// dan mencetak keputusan; event lain tidak pernah mencetak apa pun dan tidak bisa memblokir tool.
 enum ClaudeHook {
     static func run() {
         let data = FileHandle.standardInput.readDataToEndOfFile()
@@ -109,7 +112,14 @@ enum ClaudeHook {
 
         if event == "SessionEnd" {
             ClaudeStore.remove(id)
+            ClaudeApproval.clear(session: id, key: nil)
             return
+        }
+        // Izin yang masih ditunggu di Touch Bar ternyata sudah dijawab di terminal.
+        switch event {
+        case "PostToolUse", "PostToolUseFailure": ClaudeApproval.clear(session: id, key: ClaudeApproval.key(payload))
+        case "Stop", "UserPromptSubmit": ClaudeApproval.clear(session: id, key: nil)
+        default: break
         }
         guard let state = state(for: event, payload: payload) else { return }
 
@@ -123,8 +133,9 @@ enum ClaudeHook {
         }
         s.project = project
         s.updated = now
+        if !cwd.isEmpty { s.cwd = cwd }
         switch event {
-        case "PreToolUse": s.detail = describeTool(payload)
+        case "PreToolUse", "PermissionRequest": s.detail = describeTool(payload)
         case "UserPromptSubmit", "Stop", "SessionStart": s.detail = nil
         default: break
         }
@@ -133,6 +144,7 @@ enum ClaudeHook {
             s.appBundle = host.bundle
         }
         ClaudeStore.write(s)
+        if event == "PermissionRequest" { ClaudeApproval.handle(payload: payload, session: s) }
     }
 
     /// Ringkasan tool dari payload PreToolUse: "Edit · Widget.swift", "Bash · swift build", "Grep · “pola”".
@@ -185,7 +197,8 @@ enum ClaudeHook {
     static func state(for event: String, payload: [String: Any]) -> ClaudeState? {
         switch event {
         case "SessionStart": return .idle
-        case "UserPromptSubmit", "PreToolUse", "PostToolUse", "PreCompact": return .working
+        case "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "PreCompact": return .working
+        case "PermissionRequest": return .waiting
         case "Stop": return .done
         case "Notification":
             let type = payload["notification_type"] as? String
@@ -201,8 +214,10 @@ enum ClaudeHook {
 enum HookConfig {
     static let events: [(name: String, matcher: String?)] = [
         ("SessionStart", nil), ("UserPromptSubmit", nil), ("PreToolUse", "*"), ("PostToolUse", "*"),
-        ("Notification", nil), ("Stop", nil), ("SessionEnd", nil),
+        ("PostToolUseFailure", "*"), ("Notification", nil), ("Stop", nil), ("SessionEnd", nil),
     ]
+    /// Opsional: jawab izin dari Touch Bar. Hook ini menunggu (maks. setelan "tunggu"), jadi dipasang terpisah.
+    static let approvalEvent = "PermissionRequest"
 
     static var currentExecutable: String { Bundle.main.executablePath ?? CommandLine.arguments[0] }
 
@@ -210,8 +225,8 @@ enum HookConfig {
         "'" + executable.replacingOccurrences(of: "'", with: "'\\''") + "' hook"
     }
 
-    private static func entry(_ command: String, matcher: String?) -> [String: Any] {
-        var e: [String: Any] = ["hooks": [["type": "command", "command": command, "timeout": 5]]]
+    private static func entry(_ command: String, matcher: String?, timeout: Int = 5) -> [String: Any] {
+        var e: [String: Any] = ["hooks": [["type": "command", "command": command, "timeout": timeout]]]
         if let matcher { e["matcher"] = matcher }
         return e
     }
@@ -245,20 +260,45 @@ enum HookConfig {
             .sorted { $0.path < $1.path }
     }
 
-    static func isInstalled(in settings: URL) -> Bool {
+    /// Event yang sudah berisi hook Bilah versi ini.
+    static func installedEvents(in settings: URL) -> Set<String> {
         guard let data = try? Data(contentsOf: settings),
               let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-              let hooks = root["hooks"] as? [String: Any] else { return false }
+              let hooks = root["hooks"] as? [String: Any] else { return [] }
         let cmd = command(executable: currentExecutable)
-        return events.allSatisfy { e in
-            ((hooks[e.name] as? [Any]) ?? []).contains { item in
+        return Set(hooks.keys.filter { name in
+            ((hooks[name] as? [Any]) ?? []).contains { item in
                 ((item as? [String: Any])?["hooks"] as? [[String: Any]])?.contains { $0["command"] as? String == cmd } ?? false
             }
+        })
+    }
+
+    static func isInstalled(in settings: URL) -> Bool {
+        let installed = installedEvents(in: settings)
+        return events.allSatisfy { installed.contains($0.name) }
+    }
+
+    /// Ada hook Bilah tapi dari versi lama (event baru belum terpasang).
+    static func needsUpdate(in settings: URL) -> Bool {
+        let installed = installedEvents(in: settings)
+        return !installed.isEmpty && !events.allSatisfy { installed.contains($0.name) }
+    }
+
+    static func isApprovalInstalled(in settings: URL) -> Bool { installedEvents(in: settings).contains(approvalEvent) }
+
+    /// Hook PermissionRequest milik aplikasi lain (mis. Notchy): keduanya akan menunggu jawaban bersamaan.
+    static func otherApprovalHooks(in settings: URL) -> [String] {
+        guard let data = try? Data(contentsOf: settings),
+              let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let list = (root["hooks"] as? [String: Any])?[approvalEvent] as? [Any] else { return [] }
+        return list.filter { !isBilahEntry($0) }.flatMap { item -> [String] in
+            (((item as? [String: Any])?["hooks"] as? [[String: Any]]) ?? []).compactMap { $0["command"] as? String }
         }
     }
 
     /// Gabungkan hook Bilah ke settings.json. Bagian lain dibiarkan; file lama dicadangkan dulu.
-    static func install(into settings: URL) throws {
+    static func install(into settings: URL, approvals: Bool? = nil) throws {
+        let approvals = approvals ?? isApprovalInstalled(in: settings)
         let fm = FileManager.default
         var root: [String: Any] = [:]
         if let data = try? Data(contentsOf: settings), !data.isEmpty {
@@ -277,6 +317,9 @@ enum HookConfig {
             list.append(entry(cmd, matcher: e.matcher))
             hooks[e.name] = list
         }
+        var approvalList = (hooks[approvalEvent] as? [Any] ?? []).filter { !isBilahEntry($0) }
+        if approvals { approvalList.append(entry(cmd, matcher: "*", timeout: ClaudeApproval.hookTimeout)) }
+        hooks[approvalEvent] = approvalList.isEmpty ? nil : approvalList
         root["hooks"] = hooks
         try fm.createDirectory(at: settings.deletingLastPathComponent(), withIntermediateDirectories: true)
         try encode(root).write(to: settings, options: .atomic)
@@ -287,9 +330,9 @@ enum HookConfig {
         guard let data = try? Data(contentsOf: settings),
               var root = (try JSONSerialization.jsonObject(with: data)) as? [String: Any],
               var hooks = root["hooks"] as? [String: Any] else { return }
-        for e in events {
-            let list = (hooks[e.name] as? [Any] ?? []).filter { !isBilahEntry($0) }
-            hooks[e.name] = list.isEmpty ? nil : list
+        for name in events.map(\.name) + [approvalEvent] {
+            let list = (hooks[name] as? [Any] ?? []).filter { !isBilahEntry($0) }
+            hooks[name] = list.isEmpty ? nil : list
         }
         root["hooks"] = hooks.isEmpty ? nil : hooks
         try encode(root).write(to: settings, options: .atomic)

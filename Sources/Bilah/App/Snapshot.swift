@@ -119,9 +119,9 @@ enum Snapshot {
 
         // Pengingat istirahat + tombol perintah.
         let restCanvas = Canvas(frame: canvas.frame)
-        let message = MessageView(title: "Waktunya istirahat 💧",
-                                  detail: "Sudah 50 menit kerja. Minum, regangkan badan, dan istirahatkan mata sebentar.",
-                                  width: barWidth - 38)
+        let message = AlertView(alert: BarAlert(id: "rest", symbol: "figure.walk", tint: Theme.teal, title: "Waktunya istirahat 💧",
+                                                detail: "Sudah 50 menit kerja. Minum, regangkan badan, dan istirahatkan mata sebentar."),
+                                width: barWidth - 38)
         add(BarContainerView(content: message, trailing: CloseView(symbol: "xmark"), width: barWidth), to: restCanvas, inset: inset)
         render(restCanvas, to: (path as NSString).deletingPathExtension + "-rest.png")
 
@@ -185,6 +185,48 @@ enum Snapshot {
         let dockStrip = DashboardStripView(widgets: dockViews)
         add(BarContainerView(leading: CloseView(), content: dockStrip, width: barWidth), to: dockCanvas, inset: inset)
         render(dockCanvas, to: (path as NSString).deletingPathExtension + "-dock.png")
+
+        // Paket 1: kuota Claude, tombol keyboard, status skrip, branch git, dan alert izin.
+        let p1Canvas = Canvas(frame: canvas.frame)
+        let usageView = ClaudeUsageView()
+        let nowTS = Date().timeIntervalSince1970
+        usageView.update(snapshot: ClaudeUsageSnapshot(account: "utama", fiveHour: .init(percent: 42, resets: nowTS + 7_900),
+                                                       sevenDay: .init(percent: 76, resets: nowTS + 260_000), model: "Opus",
+                                                       updated: nowTS), index: 0, count: 2)
+        let keysView = KeysView(defaultCount: 13)
+        keysView.keySet = .functionKeys
+        let statusView = ScriptStatusView()
+        statusView.entries = [ScriptStatusEntry(key: "build", text: "Build OK", color: "hijau", symbol: "hammer.fill", updated: 1),
+                              ScriptStatusEntry(key: "ci", text: "CI merah", color: "merah", symbol: nil, updated: 2)]
+        let p1Strip = DashboardStripView(widgets: [usageView, keysView, statusView], mode: .fill)
+        add(BarContainerView(leading: CloseView(), content: p1Strip, width: barWidth), to: p1Canvas, inset: inset)
+        render(p1Canvas, to: (path as NSString).deletingPathExtension + "-paket1.png")
+
+        let godotCanvas = Canvas(frame: canvas.frame)
+        let branchClaude = ClaudeView()
+        var doneSession = ClaudeSession(id: "d", state: .done, project: "bilah", since: now - 300, updated: now - 300)
+        doneSession.cwd = "/tmp"
+        branchClaude.update(sessions: [doneSession], focusID: "d", branch: "main ●3 ↑2")
+        let godotKeys = KeysView(defaultCount: 5)
+        godotKeys.keySet = .godot
+        let xcodeKeys = KeysView(defaultCount: 5)
+        xcodeKeys.keySet = .xcode
+        let snippetControls = ControlsView(actions: [.snippet(name: "lanjut", text: "lanjut", enter: true),
+                                                     .snippet(name: "/compact", text: "/compact", enter: true),
+                                                     .builtin(.colorPicker)])
+        let godotStrip = DashboardStripView(widgets: [branchClaude, godotKeys, xcodeKeys, snippetControls], mode: .fill)
+        add(BarContainerView(leading: CloseView(), content: godotStrip, width: barWidth), to: godotCanvas, inset: inset)
+        render(godotCanvas, to: (path as NSString).deletingPathExtension + "-godot.png")
+
+        let approvalCanvas = Canvas(frame: canvas.frame)
+        let approval = AlertView(alert: BarAlert(
+            id: "a", symbol: "hand.raised.fill", tint: Theme.amber, title: "Claude minta izin · bilah",
+            detail: "Bash · swift build  ·  Selalu = “swift build”",
+            buttons: [.init(title: "Tolak", tint: Theme.red, action: {}), .init(title: "Selalu", tint: Theme.teal, action: {}),
+                      .init(title: "Izinkan", tint: Theme.green, action: {})],
+            priority: .high, timeout: nil), width: barWidth - 38)
+        add(BarContainerView(content: approval, trailing: CloseView(symbol: "xmark"), width: barWidth), to: approvalCanvas, inset: inset)
+        render(approvalCanvas, to: (path as NSString).deletingPathExtension + "-izin.png")
 
         // Mode slider volume.
         let sliderCanvas = Canvas(frame: canvas.frame)
@@ -268,6 +310,30 @@ extension Snapshot {
     /// jendela, untuk 1/2/4/6 halaman × beberapa ukuran × semua halaman pengaturan (+ mode Atur tata letak).
     /// Gagal kalau split view lebih tinggi/lebar dari jendela atau ada baris sidebar di luar jendela
     /// (itulah gejala "menu kiri tidak bisa diklik").
+    /// Uji pasang/copot hook izin + statusLine pada salinan settings.json (tidak menyentuh file asli).
+    static func configTest(_ settings: URL) {
+        func dump(_ label: String) {
+            let root = (try? JSONSerialization.jsonObject(with: Data(contentsOf: settings))) as? [String: Any] ?? [:]
+            let line = (root["statusLine"] as? [String: Any]).map { "\($0["command"] ?? "-")".prefix(140) } ?? "nil"
+            let perm = ((root["hooks"] as? [String: Any])?["PermissionRequest"] as? [Any])?.count ?? 0
+            print("[\(label)] statusLine=\(line) | refresh=\((root["statusLine"] as? [String: Any])?["refreshInterval"] ?? "-")"
+                  + " | PermissionRequest entries=\(perm) | bilahApproval=\(HookConfig.isApprovalInstalled(in: settings))"
+                  + " | slInstalled=\(StatusLineConfig.isInstalled(in: settings)) | chain=\(StatusLineConfig.chainedCommand(in: settings)?.prefix(60) ?? "nil")")
+        }
+        dump("awal")
+        do {
+            try StatusLineConfig.install(into: settings); dump("statusLine dipasang")
+            try StatusLineConfig.install(into: settings); dump("dipasang 2x")
+            try HookConfig.install(into: settings, approvals: true); dump("hook + izin")
+            try HookConfig.install(into: settings); dump("hook ulang (izin tetap)")
+            try HookConfig.install(into: settings, approvals: false); dump("izin dicopot")
+            try StatusLineConfig.uninstall(from: settings); dump("statusLine dicopot")
+            try HookConfig.uninstall(from: settings); dump("hook dicopot")
+        } catch {
+            print("GAGAL: \(error)")
+        }
+    }
+
     /// Ukur beban mode Atur tata letak (offscreen): CPU saat diam 2 detik dan saat menyeret widget 150 langkah.
     static func editBench() {
         _ = NSApplication.shared

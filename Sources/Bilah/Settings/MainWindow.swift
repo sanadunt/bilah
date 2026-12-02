@@ -3,7 +3,7 @@ import ServiceManagement
 import SwiftUI
 
 enum Page: String, CaseIterable, Identifiable {
-    case layout, shortcuts, music, dock, pets, info, focus, claude, appearance, permissions, updates, about
+    case layout, shortcuts, keys, music, dock, pets, info, focus, claude, scripts, appearance, permissions, updates, about
 
     var id: String { rawValue }
 
@@ -13,8 +13,8 @@ enum Page: String, CaseIterable, Identifiable {
 
     var group: Group {
         switch self {
-        case .layout, .shortcuts: .touchBar
-        case .music, .dock, .pets, .info, .focus, .claude: .widgets
+        case .layout, .shortcuts, .keys: .touchBar
+        case .music, .dock, .pets, .info, .focus, .claude, .scripts: .widgets
         case .appearance, .permissions, .updates, .about: .app
         }
     }
@@ -23,12 +23,14 @@ enum Page: String, CaseIterable, Identifiable {
         switch self {
         case .layout: "Tata letak"
         case .shortcuts: "Pintasan"
+        case .keys: "Tombol keyboard"
         case .music: "Musik"
         case .dock: "Dock"
         case .pets: "Peliharaan & Game"
         case .info: "Info & Lokasi"
         case .focus: "Fokus"
         case .claude: "Claude Code"
+        case .scripts: "Skrip & status"
         case .appearance: "Tampilan"
         case .permissions: "Izin"
         case .updates: "Update"
@@ -40,12 +42,14 @@ enum Page: String, CaseIterable, Identifiable {
         switch self {
         case .layout: "rectangle.3.group.fill"
         case .shortcuts: "square.grid.2x2.fill"
+        case .keys: "keyboard.fill"
         case .music: "music.note"
         case .dock: "dock.rectangle"
         case .pets: "pawprint.fill"
         case .info: "location.fill"
         case .focus: "timer"
         case .claude: "sparkle"
+        case .scripts: "terminal.fill"
         case .appearance: "paintbrush.fill"
         case .permissions: "lock.fill"
         case .updates: "arrow.down.circle.fill"
@@ -57,12 +61,14 @@ enum Page: String, CaseIterable, Identifiable {
         switch self {
         case .layout: .blue
         case .shortcuts: .indigo
+        case .keys: .brown
         case .music: .pink
         case .dock: .cyan
         case .pets: .orange
         case .info: .green
         case .focus: .red
         case .claude: Color(red: 0.85, green: 0.47, blue: 0.34)
+        case .scripts: .mint
         case .appearance: .purple
         case .permissions: .gray
         case .updates: .teal
@@ -172,12 +178,14 @@ struct MainView: View {
         switch navigation.page {
         case .layout: LayoutPage(store: store, dashboard: dashboard, editor: editor)
         case .shortcuts: ShortcutsPage(store: store)
+        case .keys: KeysPage(store: store)
         case .music: MusicPage(store: store, music: dashboard.music)
         case .dock: DockPage(store: store)
         case .pets: PetsPage(store: store, dashboard: dashboard)
         case .info: InfoPage(store: store, clipboard: dashboard.clipboard)
         case .focus: FocusPage(store: store)
-        case .claude: ClaudePage()
+        case .claude: ClaudePage(store: store)
+        case .scripts: ScriptsPage()
         case .appearance: AppearancePage(store: store)
         case .permissions: PermissionsPage(dashboard: dashboard)
         case .updates: UpdatesPage(updater: updater)
@@ -231,7 +239,7 @@ private struct SidebarLabel: View {
 }
 
 /// Isi halaman: keterangan singkat di atas, lalu isinya. Judul halaman tampil di toolbar.
-private struct PageScaffold<Content: View>: View {
+struct PageScaffold<Content: View>: View {
     let title: String
     let subtitle: String
     @ViewBuilder var content: Content
@@ -341,42 +349,45 @@ private struct ShortcutsPage: View {
     @State private var userShortcuts: [String] = []
     @State private var loadingShortcuts = true
     @State private var editingCommand: CommandDraft?
+    @State private var editingSnippet: SnippetDraft?
 
     private var pinnedCount: Int { store.shortcuts.filter { $0.pinned && $0.enabled }.count }
 
     var body: some View {
         PageScaffold(title: "Pintasan",
                      subtitle: "Semua tombol Touch Bar bawaan Mac plus tambahan. Pin (📌) = tampil di widget Pintasan cepat; sisanya ada di panel ⋯. Seret untuk mengubah urutan.") {
-            HStack(spacing: 10) {
-                Button {
-                    addApps()
-                } label: {
-                    Label("Tambah aplikasi…", systemImage: "plus.app")
-                }
-                Button {
-                    editingCommand = CommandDraft()
-                } label: {
-                    Label("Tambah perintah…", systemImage: "terminal")
-                }
+            // Satu menu "Tambah" (bukan deretan tombol) supaya baris ini tidak pernah memaksa jendela melebar.
+            HStack(spacing: 12) {
                 Menu {
-                    if loadingShortcuts {
-                        Text("Memuat Shortcuts…")
-                    } else if userShortcuts.isEmpty {
-                        Text("Belum ada Shortcut di app Shortcuts")
-                    } else {
-                        ForEach(userShortcuts, id: \.self) { name in
-                            Button(name) { store.addShortcut(.shortcut(name: name)) }
-                                .disabled(store.shortcuts.contains { $0.id == ShortcutAction.shortcut(name: name).id })
+                    Button("Aplikasi…", systemImage: "plus.app", action: addApps)
+                    Button("Perintah…", systemImage: "terminal") { editingCommand = CommandDraft() }
+                    Button("Snippet teks…", systemImage: "text.quote") { editingSnippet = SnippetDraft() }
+                    Menu("Shortcut", systemImage: "wand.and.stars") {
+                        if loadingShortcuts {
+                            Text("Memuat Shortcuts…")
+                        } else if userShortcuts.isEmpty {
+                            Text("Belum ada Shortcut di app Shortcuts")
+                        } else {
+                            ForEach(userShortcuts, id: \.self) { name in
+                                Button(name) { store.addShortcut(.shortcut(name: name)) }
+                                    .disabled(store.shortcuts.contains { $0.id == ShortcutAction.shortcut(name: name).id })
+                            }
                         }
                     }
                 } label: {
-                    Label("Tambah Shortcut", systemImage: "wand.and.stars")
+                    Label("Tambah", systemImage: "plus")
                 }
                 .fixedSize()
-                Spacer()
+                Picker("Format warna", selection: $store.colorFormat) {
+                    ForEach(ColorFormat.allCases) { Text($0.title).tag($0) }
+                }
+                .frame(minWidth: 160, maxWidth: 300)
+                .help("Format yang disalin tombol Pemilih warna layar")
+                Spacer(minLength: 8)
                 Text("\(pinnedCount)/\(ShortcutEntry.maxPinned) di-pin")
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
+                    .lineLimit(1)
             }
             .padding(.horizontal, 24)
             .padding(.top, 10)
@@ -399,6 +410,15 @@ private struct ShortcutsPage: View {
                 editingCommand = nil
             } onCancel: {
                 editingCommand = nil
+            }
+        }
+        .sheet(item: $editingSnippet) { draft in
+            SnippetSheet(draft: draft) { saved in
+                store.addShortcut(.snippet(name: saved.name.trimmingCharacters(in: .whitespaces), text: saved.text,
+                                           enter: saved.enter))
+                editingSnippet = nil
+            } onCancel: {
+                editingSnippet = nil
             }
         }
     }
@@ -444,6 +464,9 @@ private struct ShortcutRow: View {
         if case .command(_, let script, let dir) = entry.action {
             parts.append(script.replacingOccurrences(of: "\n", with: "; "))
             if !dir.isEmpty { parts.append(dir) }
+        }
+        if case .snippet(_, let text, let enter) = entry.action {
+            parts.append("“" + text.replacingOccurrences(of: "\n", with: " ⏎ ") + "”" + (enter ? " + Return" : ""))
         }
         if let b = entry.action.builtin {
             if b.slider != nil { parts.append("slider") }
@@ -500,6 +523,8 @@ private struct ShortcutIcon: View {
                 Image(systemName: "wand.and.stars").foregroundStyle(.purple)
             case .command:
                 Image(systemName: "terminal.fill").foregroundStyle(.green)
+            case .snippet:
+                Image(systemName: "text.quote").foregroundStyle(.orange)
             case .builtin(let b):
                 Image(systemName: b.symbol)
                     .foregroundStyle(Color(nsColor: b.tint == Theme.text ? .white : b.tint))
@@ -1175,89 +1200,220 @@ private struct FocusPage: View {
 // MARK: Claude Code
 
 private struct ClaudePage: View {
+    @ObservedObject var store: SettingsStore
     @State private var files = HookConfig.candidateSettingsFiles()
-    @State private var installed: [URL: Bool] = [:]
+    @State private var hookState: [URL: HookState] = [:]
     @State private var sessions = ClaudeStore.loadAll()
+    @State private var usage = ClaudeUsage.loadAll()
     @State private var message: String?
     @State private var copied = false
     private let ticker = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
 
+    private struct HookState: Equatable {
+        var installed = false
+        var needsUpdate = false
+        var approvals = false
+        var otherApprovals: [String] = []
+        var statusLine = false
+        var chained: String?
+    }
+
     var body: some View {
         PageScaffold(title: "Claude Code",
-                     subtitle: "Bilah membaca status sesi dari hook Claude Code. Pasang hook-nya sekali, lalu widget Claude langsung hidup.") {
+                     subtitle: "Bilah membaca status sesi dari hook Claude Code. Pasang hook-nya sekali, lalu widget Claude langsung hidup. Di bawahnya: jawab izin langsung dari Touch Bar dan meteran kuota.") {
             Form {
+                hookSection
+                approvalSection
+                usageSection
                 Section {
-                    if files.isEmpty {
-                        Text("Belum ketemu folder Claude Code (~/.claude). Pakai \"Pilih file lain…\".")
-                            .foregroundStyle(.secondary)
-                    }
-                    ForEach(files, id: \.self) { url in
-                        HStack {
-                            Image(systemName: installed[url] == true ? "checkmark.circle.fill" : "circle.dashed")
-                                .foregroundStyle(installed[url] == true ? .green : .secondary)
-                            Text(Self.shortPath(url)).font(.system(.body, design: .monospaced))
-                            Spacer()
-                            if installed[url] == true {
-                                Button("Copot") { run { try HookConfig.uninstall(from: url) } }
-                            } else {
-                                Button("Pasang") { run { try HookConfig.install(into: url) } }
-                                    .buttonStyle(.borderedProminent)
-                            }
-                        }
-                    }
-                    HStack {
-                        Button("Pilih file lain…", action: pickFile)
-                        Button(copied ? "Tersalin ✓" : "Salin konfigurasi manual") {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(HookConfig.json(executable: HookConfig.currentExecutable), forType: .string)
-                            copied = true
-                        }
-                    }
-                    if let message {
-                        Text(message).font(.caption).foregroundStyle(.secondary)
-                    }
+                    Toggle("Tampilkan branch git di widget Claude (mis. “bilah · main ●3”)", isOn: $store.claudeShowBranch)
                 } header: {
-                    Text("Hook")
+                    Text("Widget Claude")
                 } footer: {
-                    Text("Bagian lain settings.json tidak diubah, dan versi lamanya dicadangkan sebagai settings.json.bilah-backup. Sesi Claude yang sudah berjalan perlu dibuka ulang supaya hook-nya terbaca.")
+                    Text("●N = file berubah, ↑N = commit yang belum di-push. Dibaca dari folder kerja sesi; perlu hook versi terbaru (klik Perbarui kalau ada).")
                         .foregroundStyle(.secondary)
                 }
-
-                Section {
-                    if sessions.isEmpty {
-                        Text("Belum ada sesi yang terdeteksi.").foregroundStyle(.secondary)
-                    }
-                    ForEach(sessions, id: \.id) { s in
-                        HStack {
-                            Circle()
-                                .fill(Color(nsColor: s.state.color ?? Theme.secondary))
-                                .frame(width: 8, height: 8)
-                            Text(s.project).fontWeight(.medium)
-                            Text(s.state.title).foregroundStyle(.secondary)
-                            Spacer()
-                            Text(ClaudeView.ago(s.since)).foregroundStyle(.secondary).monospacedDigit()
-                        }
-                    }
-                    Button("Bersihkan status sesi") {
-                        ClaudeStore.clear()
-                        sessions = []
-                    }
-                } header: {
-                    Text("Sesi sekarang")
-                }
+                sessionsSection
             }
             .formStyle(.grouped)
         }
-        .onAppear(perform: refreshInstalled)
-        .onReceive(ticker) { _ in sessions = ClaudeStore.loadAll() }
+        .onAppear(perform: refresh)
+        .onReceive(ticker) { _ in
+            sessions = ClaudeStore.loadAll()
+            usage = ClaudeUsage.loadAll()
+        }
     }
+
+    // MARK: Bagian
+
+    private var hookSection: some View {
+        Section {
+            if files.isEmpty {
+                Text("Belum ketemu folder Claude Code (~/.claude). Pakai \"Pilih file lain…\".")
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(files, id: \.self) { url in
+                let st = hookState[url] ?? HookState()
+                HStack {
+                    Image(systemName: st.installed ? "checkmark.circle.fill" : st.needsUpdate ? "arrow.triangle.2.circlepath.circle.fill" : "circle.dashed")
+                        .foregroundStyle(st.installed ? .green : st.needsUpdate ? .orange : .secondary)
+                    Text(Self.shortPath(url)).font(.system(.body, design: .monospaced)).lineLimit(1)
+                    Spacer(minLength: 8)
+                    if st.needsUpdate {
+                        Button("Perbarui") { run { try HookConfig.install(into: url) } }
+                            .buttonStyle(.borderedProminent)
+                    }
+                    if st.installed || st.needsUpdate {
+                        Button("Copot") { run { try HookConfig.uninstall(from: url) } }
+                    } else {
+                        Button("Pasang") { run { try HookConfig.install(into: url) } }
+                            .buttonStyle(.borderedProminent)
+                    }
+                }
+            }
+            HStack {
+                Button("Pilih file lain…", action: pickFile)
+                Button(copied ? "Tersalin ✓" : "Salin konfigurasi manual") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(HookConfig.json(executable: HookConfig.currentExecutable), forType: .string)
+                    copied = true
+                }
+            }
+            if let message {
+                Text(message).font(.caption).foregroundStyle(.secondary)
+            }
+        } header: {
+            Text("Hook")
+        } footer: {
+            Text("Bagian lain settings.json tidak diubah, dan versi lamanya dicadangkan sebagai settings.json.bilah-backup. Sesi Claude yang sudah berjalan perlu dibuka ulang supaya hook-nya terbaca.")
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var approvalSection: some View {
+        Section {
+            Toggle("Tampilkan permintaan izin di Touch Bar", isOn: $store.claudeApprovals)
+            Picker("Tunggu jawaban dari Touch Bar", selection: $store.claudeApprovalWait) {
+                ForEach(ClaudeApproval.waitChoices, id: \.self) { s in
+                    Text(s < 60 ? "\(Int(s)) detik" : "\(Int(s / 60)) menit").tag(s)
+                }
+            }
+            ForEach(files, id: \.self) { url in
+                let st = hookState[url] ?? HookState()
+                VStack(alignment: .leading, spacing: 4) {
+                    Toggle(isOn: Binding(get: { st.approvals }, set: { on in run { try HookConfig.install(into: url, approvals: on) } })) {
+                        Text("Pasang di " + Self.shortPath(url)).font(.system(.body, design: .monospaced)).lineLimit(1)
+                    }
+                    if !st.otherApprovals.isEmpty {
+                        Label("Ada hook izin lain di file ini (\(Self.appName(st.otherApprovals[0]))). Keduanya akan menunggu jawaban bersamaan dan belum pasti mana yang dipakai Claude, jadi sebaiknya pakai salah satu saja.",
+                              systemImage: "exclamationmark.triangle.fill")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                    }
+                }
+            }
+        } header: {
+            Text("Jawab izin dari Touch Bar")
+        } footer: {
+            Text("Saat Claude minta izin (mis. “Bash · swift build”), Touch Bar menampilkan Tolak · Selalu · Izinkan. Dialog di terminal tetap muncul; jawaban mana pun yang duluan yang dipakai. Ketuk teksnya untuk membuka terminal sesi itu. “Selalu” menyimpan aturan yang ditawarkan Claude, sama seperti “Yes, and don't ask again”.")
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var usageSection: some View {
+        Section {
+            ForEach(files, id: \.self) { url in
+                let st = hookState[url] ?? HookState()
+                HStack {
+                    Image(systemName: st.statusLine ? "checkmark.circle.fill" : "circle.dashed")
+                        .foregroundStyle(st.statusLine ? .green : .secondary)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(Self.shortPath(url)).font(.system(.body, design: .monospaced)).lineLimit(1)
+                        if let chained = st.chained {
+                            Text("Baris status lama tetap tampil: \(chained)")
+                                .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                        }
+                    }
+                    Spacer(minLength: 8)
+                    if st.statusLine {
+                        Button("Copot") { run { try StatusLineConfig.uninstall(from: url) } }
+                    } else {
+                        Button("Pasang") { run { try StatusLineConfig.install(into: url) } }
+                    }
+                }
+            }
+            ForEach(usage, id: \.account) { u in
+                HStack {
+                    Text(u.account).fontWeight(.medium)
+                    Spacer(minLength: 8)
+                    Text(Self.usageText(u)).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
+                }
+            }
+        } header: {
+            Text("Meteran kuota (widget Kuota Claude Code)")
+        } footer: {
+            Text("Bilah membaca sisa limit 5 jam dan mingguan dari statusLine Claude Code. Hanya untuk akun Pro/Max, dan angkanya muncul setelah respons pertama di sesi. Kalau sudah punya statusLine, Bilah meneruskannya sehingga baris status di terminal tetap sama.")
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var sessionsSection: some View {
+        Section {
+            if sessions.isEmpty {
+                Text("Belum ada sesi yang terdeteksi.").foregroundStyle(.secondary)
+            }
+            ForEach(sessions, id: \.id) { s in
+                HStack {
+                    Circle()
+                        .fill(Color(nsColor: s.state.color ?? Theme.secondary))
+                        .frame(width: 8, height: 8)
+                    Text(s.project).fontWeight(.medium)
+                    Text(s.state.title).foregroundStyle(.secondary)
+                    Spacer()
+                    Text(ClaudeView.ago(s.since)).foregroundStyle(.secondary).monospacedDigit()
+                }
+            }
+            Button("Bersihkan status sesi") {
+                ClaudeStore.clear()
+                sessions = []
+            }
+        } header: {
+            Text("Sesi sekarang")
+        }
+    }
+
+    // MARK: Bantuan
 
     private static func shortPath(_ url: URL) -> String {
         url.path.replacingOccurrences(of: NSHomeDirectory(), with: "~")
     }
 
-    private func refreshInstalled() {
-        installed = Dictionary(uniqueKeysWithValues: files.map { ($0, HookConfig.isInstalled(in: $0)) })
+    /// Nama singkat aplikasi dari perintah hook, mis. ".../Notchy/agent-hook.sh" → "Notchy".
+    private static func appName(_ command: String) -> String {
+        let parts = command.replacingOccurrences(of: "\"", with: "").split(separator: "/")
+        if let i = parts.firstIndex(where: { $0 == "Application Support" }), parts.indices.contains(i + 1) {
+            return String(parts[i + 1])
+        }
+        return String(parts.last ?? Substring(command)).components(separatedBy: " ").first ?? command
+    }
+
+    private static func usageText(_ u: ClaudeUsageSnapshot) -> String {
+        var parts: [String] = []
+        if let w = u.fiveHour { parts.append("5 jam \(Int(w.percent.rounded()))% (reset \(ClaudeUsage.countdown(to: w.resets)))") }
+        if let w = u.sevenDay { parts.append("minggu \(Int(w.percent.rounded()))%") }
+        return parts.isEmpty ? "belum ada angka" : parts.joined(separator: " · ")
+    }
+
+    private func refresh() {
+        var out: [URL: HookState] = [:]
+        for url in files {
+            out[url] = HookState(installed: HookConfig.isInstalled(in: url), needsUpdate: HookConfig.needsUpdate(in: url),
+                                 approvals: HookConfig.isApprovalInstalled(in: url),
+                                 otherApprovals: HookConfig.otherApprovalHooks(in: url),
+                                 statusLine: StatusLineConfig.isInstalled(in: url),
+                                 chained: StatusLineConfig.isInstalled(in: url) ? StatusLineConfig.chainedCommand(in: url) : nil)
+        }
+        hookState = out
     }
 
     private func run(_ action: () throws -> Void) {
@@ -1267,7 +1423,7 @@ private struct ClaudePage: View {
         } catch {
             message = "Gagal: \(error.localizedDescription)"
         }
-        refreshInstalled()
+        refresh()
     }
 
     private func pickFile() {

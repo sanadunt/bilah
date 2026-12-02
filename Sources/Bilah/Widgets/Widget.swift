@@ -3,6 +3,7 @@ import AppKit
 enum WidgetKind: String, CaseIterable, Codable, Identifiable {
     case claude, nowPlaying, system, pomodoro, clock, controls, pet
     case prayer, calendar, weather, network, clipboard, badges, dock
+    case claudeUsage, keys, scriptStatus
 
     var id: String { rawValue }
 
@@ -25,6 +26,9 @@ enum WidgetKind: String, CaseIterable, Codable, Identifiable {
         case .clipboard: "Riwayat clipboard"
         case .badges: "Badge aplikasi"
         case .dock: "Dock"
+        case .claudeUsage: "Kuota Claude Code"
+        case .keys: "Tombol keyboard"
+        case .scriptStatus: "Status skrip"
         }
     }
 
@@ -44,6 +48,9 @@ enum WidgetKind: String, CaseIterable, Codable, Identifiable {
         case .clipboard: "doc.on.clipboard"
         case .badges: "app.badge"
         case .dock: "dock.rectangle"
+        case .claudeUsage: "gauge.with.dots.needle.50percent"
+        case .keys: "keyboard"
+        case .scriptStatus: "terminal"
         }
     }
 
@@ -64,6 +71,9 @@ enum WidgetKind: String, CaseIterable, Codable, Identifiable {
         case .clipboard: "Clipboard"
         case .badges: "Badge"
         case .dock: "Dock"
+        case .claudeUsage: "Kuota"
+        case .keys: "Tombol"
+        case .scriptStatus: "Skrip"
         }
     }
 
@@ -83,6 +93,9 @@ enum WidgetKind: String, CaseIterable, Codable, Identifiable {
         case .clipboard: "Teks yang baru disalin; ketuk untuk menempelkannya lagi."
         case .badges: "Aplikasi yang punya notifikasi belum dibaca (dari badge di Dock)."
         case .dock: "Salinan Dock: ketuk ikon untuk membuka aplikasinya. Urutan & ukuran ikon bisa diatur."
+        case .claudeUsage: "Sisa limit 5 jam dan mingguan Claude Code, plus kapan reset. Pasang dulu di halaman Claude Code."
+        case .keys: "Tombol keyboard (F1–F12, Esc, ⌘B…). Otomatis ganti set sesuai aplikasi, mis. Godot atau Xcode."
+        case .scriptStatus: "Status yang dikirim skrip lewat perintah `bilah status`, mis. hasil build atau export."
         }
     }
 
@@ -102,6 +115,9 @@ enum WidgetKind: String, CaseIterable, Codable, Identifiable {
         case .clipboard: Theme.secondary
         case .badges: Theme.red
         case .dock: Theme.blue
+        case .claudeUsage: Theme.coral
+        case .keys: Theme.text
+        case .scriptStatus: Theme.green
         }
     }
 
@@ -195,26 +211,5 @@ final class TrayView: WidgetView {
             Draw.circle(c, 4.5, Theme.pill)
             Draw.circle(c, 3.2, color)
         }
-    }
-}
-
-/// Pesan selebar Touch Bar (mis. pengingat istirahat). Ketuk atau × untuk menutup.
-final class MessageView: WidgetView {
-    private let title: String
-    private let detail: String
-
-    init(title: String, detail: String, width: CGFloat) {
-        self.title = title
-        self.detail = detail
-        super.init(width: width)
-    }
-
-    required init?(coder: NSCoder) { fatalError() }
-
-    override func drawContent(_ b: NSRect) {
-        Draw.roundedRect(b, radius: Theme.radius, fill: Theme.teal.withAlphaComponent(0.16))
-        Draw.symbol("figure.walk", size: 14, weight: .semibold, color: Theme.teal, center: NSPoint(x: 20, y: b.midY))
-        Draw.line(title, Theme.font(11, .bold), Theme.text, x: 38, y: 3, width: b.width - 48)
-        Draw.line(detail, Theme.font(9.5), Theme.secondary, x: 38, y: 16, width: b.width - 48)
     }
 }

@@ -59,6 +59,9 @@ enum ShortcutButton {
         if case .command(let name, _, _) = action {
             return min(140, max(56, Draw.width(name, Theme.font(10, .semibold)) + 34))
         }
+        if case .snippet(let name, _, _) = action {
+            return min(130, max(50, Draw.width(name, Theme.font(10, .semibold)) + 30))
+        }
         return compact ? 31 : 40
     }
 
@@ -104,6 +107,10 @@ enum ShortcutButton {
             Draw.symbol(symbol, size: 9.5, weight: .bold, color: color, center: NSPoint(x: r.minX + 12, y: center.y))
             Draw.line(name, Theme.font(10, .semibold), Theme.text.withAlphaComponent(alpha), x: r.minX + 21,
                       y: center.y - Draw.lineHeight(Theme.font(10, .semibold)) / 2, width: r.width - 26)
+        case .snippet(let name, _, _):
+            Draw.symbol("text.quote", size: 9, weight: .bold, color: Theme.amber, center: NSPoint(x: r.minX + 12, y: center.y))
+            Draw.line(name, Theme.font(10, .semibold), Theme.text.withAlphaComponent(alpha), x: r.minX + 20,
+                      y: center.y - Draw.lineHeight(Theme.font(10, .semibold)) / 2, width: r.width - 25)
         case .builtin(let b):
             let level = states.level(b)
             var symbol = b.symbol

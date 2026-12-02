@@ -10,6 +10,9 @@ final class ClaudeWidget: Widget {
     /// Dipanggil saat sebuah sesi berubah dari "lagi kerja" ke "selesai".
     var onFinished: ((ClaudeSession) -> Void)?
     private let views = ViewSet<ClaudeView>()
+    private let settings: SettingsStore
+
+    init(settings: SettingsStore) { self.settings = settings }
 
     /// Status paling penting untuk titik di ikon Control Strip. "Selesai" hanya tampil 15 menit.
     var headline: ClaudeState? {
@@ -58,13 +61,18 @@ final class ClaudeWidget: Widget {
 
     private func push() {
         if !sessions.contains(where: { $0.id == focusID }) { focusID = sessions.first?.id }
-        views.forEach { $0.update(sessions: sessions, focusID: focusID) }
+        var branch: String?
+        if settings.claudeShowBranch, let dir = sessions.first(where: { $0.id == focusID })?.cwd {
+            branch = GitInfo.shared.status(for: dir) { [weak self] in self?.push() }?.short
+        }
+        views.forEach { $0.update(sessions: sessions, focusID: focusID, branch: branch) }
     }
 }
 
 final class ClaudeView: WidgetView {
     private var sessions: [ClaudeSession] = []
     private var focus = 0
+    private var branch: String?
 
     init() { super.init(width: 200, minWidth: 156, range: 140...340) }
     required init?(coder: NSCoder) { fatalError() }
@@ -72,8 +80,9 @@ final class ClaudeView: WidgetView {
     /// Titik-titik sesi di kanan = pindah sesi; selebihnya = buka aplikasinya.
     func isNextZone(_ p: NSPoint) -> Bool { sessions.count > 1 && p.x > bounds.width - 24 }
 
-    func update(sessions: [ClaudeSession], focusID: String?) {
+    func update(sessions: [ClaudeSession], focusID: String?, branch: String? = nil) {
         self.sessions = sessions
+        self.branch = branch
         focus = sessions.firstIndex { $0.id == focusID } ?? 0
         animating = sessions.contains { $0.state == .working || $0.state == .waiting }
         needsDisplay = true
@@ -118,7 +127,14 @@ final class ClaudeView: WidgetView {
         let multi = sessions.count > 1
         let textWidth = b.width - 32 - (multi ? 30 : 8)
         Draw.line(s.state.title, Theme.font(11, .semibold), s.state.color ?? Theme.text, x: 32, y: 3, width: textWidth)
-        let second = s.state == .working && s.detail != nil ? "\(s.project) · \(s.detail!)" : "\(s.project) · \(Self.ago(s.since))"
+        let second: String
+        if (s.state == .working || s.state == .waiting), let detail = s.detail {
+            second = "\(s.project) · \(detail)"
+        } else if let branch {
+            second = "\(s.project) · \(branch) · \(Self.ago(s.since))"
+        } else {
+            second = "\(s.project) · \(Self.ago(s.since))"
+        }
         Draw.line(second, Theme.font(9.5), Theme.secondary, x: 32, y: 16, width: textWidth)
 
         if multi {

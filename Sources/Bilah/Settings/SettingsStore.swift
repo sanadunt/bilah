@@ -56,6 +56,24 @@ final class SettingsStore: ObservableObject {
     @Published var shortcuts: [ShortcutEntry] {
         didSet { defaults.set(try? JSONEncoder().encode(shortcuts), forKey: "shortcuts") }
     }
+    /// Jawab izin Claude Code dari Touch Bar (hook PermissionRequest harus dipasang juga). Dibaca hook lewat file.
+    @Published var claudeApprovals: Bool {
+        didSet { defaults.set(claudeApprovals, forKey: "claudeApprovals"); syncApprovalConfig() }
+    }
+    /// Detik hook menunggu jawaban dari Touch Bar sebelum menyerahkan ke dialog di terminal.
+    @Published var claudeApprovalWait: Double {
+        didSet { defaults.set(claudeApprovalWait, forKey: "claudeApprovalWait"); syncApprovalConfig() }
+    }
+    /// Branch git proyek di baris kedua widget Claude.
+    @Published var claudeShowBranch: Bool { didSet { defaults.set(claudeShowBranch, forKey: "claudeShowBranch") } }
+    /// Format teks hasil pemilih warna.
+    @Published var colorFormat: ColorFormat { didSet { defaults.set(colorFormat.rawValue, forKey: "colorFormat") } }
+    /// Set tombol keyboard untuk widget Tombol keyboard.
+    @Published var keySets: [KeySet] { didSet { defaults.set(try? JSONEncoder().encode(keySets), forKey: "keySets") } }
+    /// Set yang tampil kalau aplikasi aktif tidak punya set sendiri.
+    @Published var defaultKeySet: UUID { didSet { defaults.set(defaultKeySet.uuidString, forKey: "defaultKeySet") } }
+    /// Ganti set otomatis sesuai aplikasi yang aktif.
+    @Published var keysFollowApp: Bool { didSet { defaults.set(keysFollowApp, forKey: "keysFollowApp") } }
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -91,10 +109,28 @@ final class SettingsStore: ObservableObject {
         location = defaults.data(forKey: "location").flatMap { try? JSONDecoder().decode(CityLocation.self, from: $0) }
             ?? CityLocation.presets[0]
         shortcuts = Self.loadShortcuts(defaults)
+        claudeApprovals = defaults.object(forKey: "claudeApprovals") as? Bool ?? true
+        claudeApprovalWait = defaults.object(forKey: "claudeApprovalWait") as? Double ?? 60
+        claudeShowBranch = defaults.object(forKey: "claudeShowBranch") as? Bool ?? true
+        colorFormat = defaults.string(forKey: "colorFormat").flatMap(ColorFormat.init(rawValue:)) ?? .hex
+        let sets = defaults.data(forKey: "keySets").flatMap { try? JSONDecoder().decode([KeySet].self, from: $0) }
+            ?? KeySet.defaults
+        keySets = sets
+        defaultKeySet = defaults.string(forKey: "defaultKeySet").flatMap(UUID.init(uuidString:)) ?? sets[0].id
+        keysFollowApp = defaults.object(forKey: "keysFollowApp") as? Bool ?? true
         if !pages.indices.contains(currentPage) { currentPage = 0 }
         Theme.pillStyle = pillStyle
         Theme.accentChoice = accent
     }
+
+    /// Tulis setelan jawab-izin ke file yang dibaca `Bilah hook` (proses terpisah).
+    func syncApprovalConfig() {
+        let config = ClaudeApprovalConfig(enabled: claudeApprovals, wait: claudeApprovalWait)
+        if ClaudeApproval.readConfig() != config { ClaudeApproval.writeConfig(config) }
+    }
+
+    /// Set bawaan untuk widget Tombol keyboard.
+    var fallbackKeySet: KeySet? { keySets.first { $0.id == defaultKeySet } ?? keySets.first }
 
     // MARK: Halaman
 
@@ -218,6 +254,7 @@ final class SettingsStore: ObservableObject {
             + "|" + widgetWidths.sorted { $0.key < $1.key }.map { "\($0.key)=\(Int($0.value))" }.joined(separator: ",")
             + "|\(spacing.rawValue)|pet=\(petCompact ? "kotak" : "lebar")x\(pets.count)"
             + "|tema=\(pillStyle.rawValue)-\(accent.rawValue)|dock=\(dockIconSize.rawValue)"
+            + "|keys=\(fallbackKeySet?.keys.count ?? 0)"
     }
 
     func isEnabled(_ kind: WidgetKind) -> Bool { !disabled.contains(kind) }

@@ -13,7 +13,7 @@ final class DashboardController: NSObject, NSTouchBarDelegate, ObservableObject 
     /// Jendela Bilah terbuka: widget tetap di-tick walau dashboard disembunyikan, supaya preview hidup.
     var previewActive = false
 
-    private let claude = ClaudeWidget()
+    private let claude: ClaudeWidget
     private let pomodoro: PomodoroWidget
     private let runner = ShortcutRunner()
     /// Lagu yang sedang diputar (semua aplikasi lewat MediaRemote, cadangan AppleScript).
@@ -28,7 +28,7 @@ final class DashboardController: NSObject, NSTouchBarDelegate, ObservableObject 
         case slider(SliderKind)
         case panel
         case game
-        case message(title: String, detail: String)
+        case alert
     }
 
     private var overlay: Overlay?
@@ -38,6 +38,10 @@ final class DashboardController: NSObject, NSTouchBarDelegate, ObservableObject 
     private weak var gameView: RunGameView?
     private var overlayIdleTimer: Timer?
     private var commandObserver: NSObjectProtocol?
+
+    /// Antrean alert: yang sedang tampil di overlay, lalu sisanya urut prioritas lalu waktu datang.
+    private var currentAlert: BarAlert?
+    private var pendingAlerts: [BarAlert] = []
 
     // Wadah bar yang sedang tampil, supaya lebarnya bisa disesuaikan setelah Touch Bar diukur.
     private weak var dashboardContainer: BarContainerView?
@@ -52,6 +56,7 @@ final class DashboardController: NSObject, NSTouchBarDelegate, ObservableObject 
 
     init(settings: SettingsStore) {
         self.settings = settings
+        claude = ClaudeWidget(settings: settings)
         pomodoro = PomodoroWidget(settings: settings)
         controls = ControlsWidget(settings: settings, runner: runner)
         widgets = [
@@ -69,12 +74,16 @@ final class DashboardController: NSObject, NSTouchBarDelegate, ObservableObject 
             .clipboard: clipboard,
             .badges: BadgesWidget(),
             .dock: DockWidget(settings: settings),
+            .claudeUsage: ClaudeUsageWidget(),
+            .keys: KeysWidget(settings: settings),
+            .scriptStatus: ScriptStatusWidget(),
         ]
         super.init()
         runner.onOpenSlider = { [weak self] kind in self?.openOverlay(.slider(kind)) }
         runner.onOpenGame = { [weak self] in self?.openGame() }
         claude.onFinished = { [weak self] _ in (self?.widgets[.pet] as? PetWidget)?.celebrate() }
         controls.onOpenPanel = { [weak self] in self?.openOverlay(.panel) }
+        runner.onColorPicked = { [weak self] color in self?.colorPicked(color) }
     }
 
     func start() {
@@ -94,6 +103,8 @@ final class DashboardController: NSObject, NSTouchBarDelegate, ObservableObject 
             self.show()
         }
 
+        settings.syncApprovalConfig()
+        watchApprovals()
         tick()
         rebuild()
         show()
@@ -214,7 +225,10 @@ final class DashboardController: NSObject, NSTouchBarDelegate, ObservableObject 
         switch overlay {
         case .panel: seconds = 10
         case .game: seconds = 45
-        case .message: seconds = 20
+        case .alert:
+            // Alert tanpa batas waktu (mis. izin Claude) tetap tampil sampai dijawab atau ditarik.
+            guard let timeout = currentAlert?.timeout else { overlayIdleTimer?.invalidate(); overlayIdleTimer = nil; return }
+            seconds = timeout
         default: seconds = 3.5
         }
         let t = Timer(timeInterval: seconds, target: self, selector: #selector(overlayIdle), userInfo: nil, repeats: false)
@@ -223,7 +237,9 @@ final class DashboardController: NSObject, NSTouchBarDelegate, ObservableObject 
     }
 
     @objc private func overlayIdle() {
-        if sliderView?.isTracking == true || (gameView?.game.phase == .running) { bumpOverlayIdle() } else { closeOverlay() }
+        if sliderView?.isTracking == true || (gameView?.game.phase == .running) { bumpOverlayIdle(); return }
+        if case .alert = overlay { dismissCurrentAlert(); return }
+        closeOverlay()
     }
 
     private func closeOverlay() {
@@ -232,8 +248,84 @@ final class DashboardController: NSObject, NSTouchBarDelegate, ObservableObject 
         guard let bar = overlayBar else { return }
         overlayBar = nil
         overlay = nil
+        currentAlert = nil
         PrivateTouchBar.dismiss(bar)
+        // Masih ada alert yang antre: tampilkan berikutnya, bukan dashboard.
+        if pumpAlerts() { return }
         if isShown { show() } else { PrivateTouchBar.setControlStripPresence(Self.trayID, true) }
+    }
+
+    // MARK: Alert
+
+    /// Tampilkan alert (atau perbarui yang id-nya sama). Menunggu kalau game sedang dimainkan
+    /// atau ada alert lain yang lebih penting.
+    func post(_ alert: BarAlert) {
+        guard available else { return }
+        if currentAlert?.id == alert.id {
+            currentAlert = alert
+            if case .alert = overlay { openOverlay(.alert) }
+            return
+        }
+        pendingAlerts.removeAll { $0.id == alert.id }
+        pendingAlerts.append(alert)
+        // Alert yang lebih penting menyalip alert biasa yang sedang tampil (yang tersalip antre lagi).
+        if let current = currentAlert, alert.priority > current.priority, case .alert = overlay {
+            pendingAlerts.insert(current, at: 0)
+            currentAlert = nil
+        }
+        pumpAlerts()
+    }
+
+    /// Tarik alert (mis. izin sudah dijawab di terminal). Tidak memanggil onDismiss.
+    func withdraw(alertID: String) {
+        pendingAlerts.removeAll { $0.id == alertID }
+        guard currentAlert?.id == alertID else { return }
+        currentAlert = nil
+        closeOverlay()
+    }
+
+    func hasAlert(_ id: String) -> Bool { currentAlert?.id == id || pendingAlerts.contains { $0.id == id } }
+
+    /// true = sebuah alert sedang/baru saja ditampilkan.
+    @discardableResult
+    private func pumpAlerts() -> Bool {
+        if currentAlert != nil, case .alert = overlay { return true }
+        guard !pendingAlerts.isEmpty else { return false }
+        // Jangan memotong game yang sedang dimainkan; alert tampil setelah game ditutup.
+        if case .game = overlay, gameView?.game.phase == .running { return false }
+        let i = pendingAlerts.indices.max { (pendingAlerts[$0].priority, -$0) < (pendingAlerts[$1].priority, -$1) }!
+        currentAlert = pendingAlerts.remove(at: i)
+        openOverlay(.alert)
+        return true
+    }
+
+    private func dismissCurrentAlert() {
+        let alert = currentAlert
+        currentAlert = nil
+        alert?.onDismiss?()
+        closeOverlay()
+    }
+
+    private func makeAlertView(_ alert: BarAlert) -> AlertView {
+        let v = AlertView(alert: alert, width: regionWidth - 38)
+        v.onHit = { [weak self] hit in
+            guard let self, self.currentAlert?.id == alert.id else { return }
+            switch hit {
+            case .button(let i):
+                self.currentAlert = nil
+                alert.buttons[safe: i]?.action()
+                self.closeOverlay()
+            case .body:
+                if let tap = alert.onTap {
+                    self.currentAlert = nil
+                    tap()
+                    self.closeOverlay()
+                } else {
+                    self.dismissCurrentAlert()
+                }
+            }
+        }
+        return v
     }
 
     private func makeSliderView(_ kind: SliderKind) -> SliderView {
@@ -309,12 +401,11 @@ final class DashboardController: NSObject, NSTouchBarDelegate, ObservableObject 
                 let container = BarContainerView(content: view, trailing: close, width: regionWidth)
                 overlayContainer = container
                 item.view = container
-            case .message(let title, let detail):
+            case .alert:
+                guard let alert = currentAlert else { return nil }
                 let close = CloseView(symbol: "xmark")
-                close.onTap = { [weak self] _ in self?.closeOverlay() }
-                let message = MessageView(title: title, detail: detail, width: regionWidth - 38)
-                message.onTap = { [weak self] _ in self?.closeOverlay() }
-                let container = BarContainerView(content: message, trailing: close, width: regionWidth)
+                close.onTap = { [weak self] _ in self?.dismissCurrentAlert() }
+                let container = BarContainerView(content: makeAlertView(alert), trailing: close, width: regionWidth)
                 overlayContainer = container
                 item.view = container
             case .panel:
@@ -340,6 +431,8 @@ final class DashboardController: NSObject, NSTouchBarDelegate, ObservableObject 
         }
         trayView.state = claude.headline
         trackRest()
+        syncApprovals()
+        for notice in ScriptBridge.takeNotices() { postNotice(notice) }
 
         // Ikuti perubahan dari tombol keyboard saat overlay terbuka.
         if let v = sliderView, !v.isTracking, case .slider(let kind) = overlay, let state = kind.read() {
@@ -350,6 +443,76 @@ final class DashboardController: NSObject, NSTouchBarDelegate, ObservableObject 
             v.states = ShortcutStates.current(for: settings.panelActions)
             v.needsDisplay = true
         }
+    }
+
+    // MARK: Izin Claude dari Touch Bar
+
+    /// Permintaan yang sudah dijadikan alert (id permintaan).
+    private var shownApprovals: Set<String> = []
+    private var approvalWatcher: DispatchSourceFileSystemObject?
+
+    /// Pantau folder permintaan supaya alert muncul seketika, tidak menunggu tick berikutnya.
+    private func watchApprovals() {
+        let dir = ClaudeApproval.directory
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let fd = open(dir.path, O_EVTONLY)
+        guard fd >= 0 else { return }
+        let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: .write, queue: .main)
+        source.setEventHandler { [weak self] in self?.syncApprovals() }
+        source.setCancelHandler { close(fd) }
+        source.resume()
+        approvalWatcher = source
+    }
+
+    private func syncApprovals() {
+        let pending = settings.claudeApprovals ? ClaudeApproval.pending() : []
+        let ids = Set(pending.map(\.id))
+        // Sudah dijawab di terminal, hook-nya habis waktu, atau fitur dimatikan.
+        for gone in shownApprovals.subtracting(ids) { withdraw(alertID: "approval-" + gone) }
+        shownApprovals.formIntersection(ids)
+        for request in pending where !shownApprovals.contains(request.id) {
+            shownApprovals.insert(request.id)
+            post(approvalAlert(request))
+        }
+    }
+
+    private func approvalAlert(_ r: ClaudeApprovalRequest) -> BarAlert {
+        func answer(_ a: ClaudeApproval.Answer) -> () -> Void { { ClaudeApproval.answer(r.id, a) } }
+        var buttons = [BarAlert.Button(title: "Tolak", tint: Theme.red, action: answer(.deny))]
+        if r.canAlways {
+            buttons.append(BarAlert.Button(title: "Selalu", tint: Theme.teal, action: answer(.always)))
+        }
+        buttons.append(BarAlert.Button(title: "Izinkan", tint: Theme.green, action: answer(.allow)))
+        var detail = r.detail
+        if let rule = r.alwaysLabel, !rule.isEmpty { detail += "  ·  Selalu = “\(rule)”" }
+        return BarAlert(
+            id: "approval-" + r.id, symbol: "hand.raised.fill", tint: Theme.amber,
+            title: "Claude minta izin · \(r.project)", detail: detail, buttons: buttons, priority: .high, timeout: nil,
+            onTap: {
+                // Ketuk badan alert: buka terminal/aplikasi sesi itu dan jawab di sana.
+                ClaudeApproval.answer(r.id, .skip)
+                if let pid = r.appPID { AppLauncher.open(pid: pid, fallbackBundleID: r.appBundle) }
+                else if let id = r.appBundle { AppLauncher.open(bundleID: id) }
+            },
+            onDismiss: { ClaudeApproval.answer(r.id, .skip) })
+    }
+
+    // MARK: Kabar dari skrip dan pemilih warna
+
+    private func postNotice(_ n: ScriptNotice) {
+        let tint = ScriptBridge.color(n.color) ?? Theme.blue
+        let symbol = n.symbol.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) == nil ? nil : $0 }
+            ?? "bell.badge.fill"
+        post(BarAlert(id: "notify-" + UUID().uuidString, symbol: symbol, tint: tint, title: n.title, detail: n.detail,
+                      priority: .normal, timeout: min(600, max(2, n.seconds ?? 8))))
+    }
+
+    private func colorPicked(_ color: NSColor) {
+        let text = settings.colorFormat.format(color)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        post(BarAlert(id: "color", symbol: "eyedropper.halffull", tint: Theme.teal, title: "Warna tersalin",
+                      detail: text, priority: .normal, timeout: 4, swatch: color.usingColorSpace(.sRGB) ?? color))
     }
 
     // MARK: Pengingat istirahat
@@ -365,8 +528,9 @@ final class DashboardController: NSObject, NSTouchBarDelegate, ObservableObject 
         guard activeSeconds >= settings.restInterval * 60 else { return }
         activeSeconds = 0
         (widgets[.pet] as? PetWidget)?.celebrate()
-        openOverlay(.message(title: "Waktunya istirahat 💧",
-                             detail: "Sudah \(settings.restInterval) menit kerja. Minum, regangkan badan, dan istirahatkan mata sebentar."))
+        post(BarAlert(id: "rest", symbol: "figure.walk", tint: Theme.teal, title: "Waktunya istirahat 💧",
+                      detail: "Sudah \(settings.restInterval) menit kerja. Minum, regangkan badan, dan istirahatkan mata sebentar.",
+                      priority: .low, timeout: 20))
     }
 
     @objc private func appActivated(_ note: Notification) {
