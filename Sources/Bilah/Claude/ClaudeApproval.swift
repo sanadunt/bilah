@@ -110,13 +110,14 @@ enum ClaudeApproval {
 
     /// Tool sudah jalan/gagal atau giliran berakhir: permintaan yang masih menunggu untuk sesi itu sudah dijawab
     /// di terminal. Hapus filenya supaya hook yang menunggu keluar dan alert di Touch Bar hilang.
-    static func clear(session: String, key: String?, onlyAgent: String?? = .none) {
+    static func clear(session: String, key: String?, onlyAgent: String?? = .none, olderThan: Double? = nil) {
         let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
         for f in files where f.pathExtension == "json" && f.lastPathComponent != "config.json" {
             guard let data = try? Data(contentsOf: f),
                   let r = try? JSONDecoder().decode(ClaudeApprovalRequest.self, from: data),
                   r.session == session, key == nil || r.key == key else { continue }
             if case .some(let agent) = onlyAgent, r.agent != agent { continue }
+            if let olderThan, r.created > olderThan { continue }
             remove(r.id)
         }
     }
@@ -140,7 +141,8 @@ enum ClaudeApproval {
         // Claude menampilkan satu dialog izin per sesi: permintaan baru berarti yang lama sudah dijawab
         // (mis. ditolak di terminal, yang tidak memicu event apa pun).
         let agent = payload["agent_id"] as? String
-        clear(session: session.id, key: nil, onlyAgent: .some(agent))
+        // Tool paralel bisa minta izin hampir bersamaan: yang dibuat < 2 detik lalu dibiarkan.
+        clear(session: session.id, key: nil, onlyAgent: .some(agent), olderThan: now - 2)
         let request = ClaudeApprovalRequest(
             id: UUID().uuidString, session: session.id, project: session.project,
             detail: ClaudeHook.describeTool(payload) ?? tool, key: key(payload),

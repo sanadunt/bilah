@@ -18,7 +18,11 @@ enum SnippetPaster {
             for k in keys { out = out.replacingOccurrences(of: k, with: value) }
         }
         if out.contains("{clipboard}") {
-            out = out.replacingOccurrences(of: "{clipboard}", with: NSPasteboard.general.string(forType: .string) ?? "")
+            // Snippet sebelumnya masih di clipboard: pakai isi clipboard asli pengguna.
+            let pb = NSPasteboard.general
+            let real = pendingRestore != nil && pb.changeCount == lastWrite
+                ? pendingRestore?.first?.string(forType: .string) : pb.string(forType: .string)
+            out = out.replacingOccurrences(of: "{clipboard}", with: real ?? "")
         }
         return out
     }
@@ -27,10 +31,13 @@ enum SnippetPaster {
     /// jadi yang dikembalikan tetap clipboard pengguna, bukan teks snippet sebelumnya.
     private static var pendingRestore: [NSPasteboardItem]?
     private static var generation = 0
+    /// changeCount tulisan snippet terakhir: kalau clipboard sudah berubah sejak itu, isinya milik pengguna.
+    private static var lastWrite = -1
 
     static func paste(_ text: String, enter: Bool) {
         let pb = NSPasteboard.general
-        let saved: [NSPasteboardItem] = pendingRestore ?? (pb.pasteboardItems ?? []).map { item in
+        let reuse = pendingRestore != nil && pb.changeCount == lastWrite
+        let saved: [NSPasteboardItem] = (reuse ? pendingRestore : nil) ?? (pb.pasteboardItems ?? []).map { item in
             let copy = NSPasteboardItem()
             for type in item.types { if let data = item.data(forType: type) { copy.setData(data, forType: type) } }
             return copy
@@ -44,6 +51,7 @@ enum SnippetPaster {
         item.setData(Data(), forType: transientType)
         pb.writeObjects([item])
         let ours = pb.changeCount
+        lastWrite = ours
 
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
             SystemShortcuts.keyCombo(9, .maskCommand) // ⌘V

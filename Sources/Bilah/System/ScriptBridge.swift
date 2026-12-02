@@ -170,7 +170,7 @@ enum ScriptBridge {
     /// Symlink yang menunjuk ke executable Bilah (versi/path mana pun); symlink lain tidak pernah dihapus.
     private static func isBilahLink(_ destination: String) -> Bool {
         destination == HookConfig.currentExecutable || destination.hasSuffix("/Bilah.app/Contents/MacOS/Bilah")
-            || destination.hasSuffix("/.build/debug/Bilah") || destination.hasSuffix("/.build/release/Bilah")
+            || (destination.contains("/.build/") && (destination as NSString).lastPathComponent == "Bilah")
     }
 
     static func installLink() throws {

@@ -5,6 +5,8 @@ struct ClaudeUsageWindow: Codable, Equatable {
     var percent: Double
     /// Detik epoch saat jendela ini reset.
     var resets: Double
+    /// Sesi yang terakhir melaporkan angka ini; sesi yang sama boleh menurunkannya (mis. setelah upgrade paket).
+    var session: String?
 }
 
 /// Data terakhir dari statusLine Claude Code untuk satu akun (folder konfigurasi).
@@ -48,12 +50,16 @@ enum ClaudeUsage {
 
     /// Nama akun dari folder konfigurasi: ~/.claude → "utama", ~/.claude-kerja → "kerja".
     static func accountName(forConfigDir dir: String) -> String {
-        let name = (dir as NSString).lastPathComponent
-        if name == ".claude" || name.isEmpty { return "utama" }
-        guard name.hasPrefix(".claude-") else { return name }
-        let short = String(name.dropFirst(".claude-".count))
-        // Jangan sampai bentrok dengan akun bawaan.
-        return short == "utama" ? name : short
+        let url = URL(fileURLWithPath: (dir as NSString).expandingTildeInPath).standardizedFileURL
+        let name = url.lastPathComponent
+        let inHome = url.deletingLastPathComponent().path == URL(fileURLWithPath: NSHomeDirectory()).standardizedFileURL.path
+        if inHome && (name == ".claude" || name.isEmpty) { return "utama" }
+        if inHome && name.hasPrefix(".claude-") {
+            let short = String(name.dropFirst(".claude-".count))
+            if !short.isEmpty && short != "utama" { return short }
+        }
+        // Folder lain: sertakan folder induknya supaya tidak bentrok dengan akun di ~/.claude*.
+        return url.deletingLastPathComponent().lastPathComponent + "-" + name
     }
 
     // MARK: Mode `Bilah statusline`
@@ -86,11 +92,12 @@ enum ClaudeUsage {
 
     @discardableResult
     static func record(_ json: [String: Any], account: String) -> ClaudeUsageSnapshot {
+        let sessionID = json["session_id"] as? String
         func window(_ key: String) -> ClaudeUsageWindow? {
             guard let w = (json["rate_limits"] as? [String: Any])?[key] as? [String: Any],
                   let pct = (w["used_percentage"] as? NSNumber)?.doubleValue,
                   let resets = (w["resets_at"] as? NSNumber)?.doubleValue else { return nil }
-            return ClaudeUsageWindow(percent: pct, resets: resets)
+            return ClaudeUsageWindow(percent: pct, resets: resets, session: sessionID)
         }
         // Banyak sesi menulis ke akun yang sama, dan sesi yang diam terus mengirim angka lamanya
         // (refreshInterval). Gabungkan per jendela: ambil jendela yang lebih baru, atau angka yang lebih besar
@@ -104,7 +111,13 @@ enum ClaudeUsage {
             guard let stored, stored.resets > now else { accepted = true; return incoming }
             if incoming.resets > stored.resets + 60 { accepted = true; return incoming }
             if abs(incoming.resets - stored.resets) <= 60 {
-                if incoming.percent >= stored.percent { accepted = true; return incoming }
+                // Angka sama persis dari sesi yang diam: bukan data baru (jangan perbarui waktu).
+                if incoming.percent == stored.percent { return stored }
+                // Naik = pemakaian bertambah. Turun hanya dipercaya dari sesi yang sama (upgrade paket/login ulang).
+                if incoming.percent > stored.percent || (incoming.session != nil && incoming.session == stored.session) {
+                    accepted = true
+                    return incoming
+                }
                 return stored
             }
             return stored // jendela lama dari sesi yang sudah diam
@@ -137,7 +150,8 @@ enum ClaudeUsage {
         }
         let out = stdout.fileHandleForReading.readDataToEndOfFile()
         p.waitUntilExit()
-        FileHandle.standardOutput.write(out)
+        // Claude bisa sudah menutup pipa (update baru membatalkan yang lama): jangan sampai crash.
+        try? FileHandle.standardOutput.write(contentsOf: out)
         return p.terminationStatus
     }
 

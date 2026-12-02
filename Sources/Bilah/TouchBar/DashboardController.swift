@@ -136,9 +136,12 @@ final class DashboardController: NSObject, NSTouchBarDelegate, ObservableObject 
     func show() {
         guard let tb = touchBar else { return }
         isShown = true
-        // Overlay (alert izin, game, slider) sedang terbuka: jangan ditutupi dashboard. closeOverlay() akan
-        // menampilkan dashboard lagi setelah overlay ditutup.
-        guard overlayBar == nil else { return }
+        // Overlay (alert izin, game, slider) sedang terbuka: tampilkan lagi overlay-nya (mis. setelah tergeser
+        // bar lain), jangan ditutupi dashboard. closeOverlay() menampilkan dashboard setelah overlay ditutup.
+        if let bar = overlayBar {
+            PrivateTouchBar.present(bar, placement: settings.hideControlStrip ? 1 : 0, trayID: Self.trayID)
+            return
+        }
         PrivateTouchBar.present(tb, placement: settings.hideControlStrip ? 1 : 0, trayID: Self.trayID)
         tick()
         measureRegion()
@@ -416,7 +419,12 @@ final class DashboardController: NSObject, NSTouchBarDelegate, ObservableObject 
             case .alert:
                 guard let alert = currentAlert else { return nil }
                 let close = CloseView(symbol: "xmark")
-                close.onTap = { [weak self] _ in self?.dismissCurrentAlert() }
+                let shownAt = CACurrentMediaTime()
+                close.onTap = { [weak self] _ in
+                    // Sama dengan tombol alert: ketuk ganda tidak boleh ikut menutup alert berikutnya.
+                    if !alert.buttons.isEmpty, CACurrentMediaTime() - shownAt < 0.7 { return }
+                    self?.dismissCurrentAlert()
+                }
                 let container = BarContainerView(content: makeAlertView(alert), trailing: close, width: regionWidth)
                 overlayContainer = container
                 item.view = container

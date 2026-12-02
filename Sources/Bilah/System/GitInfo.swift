@@ -39,7 +39,9 @@ final class GitInfo {
                     guard let self else { return }
                     self.loading.remove(dir)
                     let old = self.cache[dir]?.status
-                    self.cache[dir] = (status, Date())
+                    // Gagal sekali (git lambat, rebase setengah jalan) pada repo yang sudah dikenal: pertahankan
+                    // branch lama dan coba lagi 10 detik kemudian. Backoff 2 menit hanya untuk folder yang memang bukan repo.
+                    self.cache[dir] = (status ?? old, Date())
                     if old != status { changed() }
                 }
             }
