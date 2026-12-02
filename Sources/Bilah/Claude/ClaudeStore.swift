@@ -119,6 +119,8 @@ enum ClaudeHook {
         switch event {
         case "PostToolUse", "PostToolUseFailure": ClaudeApproval.clear(session: id, key: ClaudeApproval.key(payload))
         case "Stop", "UserPromptSubmit": ClaudeApproval.clear(session: id, key: nil)
+        case "Notification" where payload["notification_type"] as? String == "idle_prompt":
+            ClaudeApproval.clear(session: id, key: nil)
         default: break
         }
         guard let state = state(for: event, payload: payload) else { return }
@@ -278,13 +280,25 @@ enum HookConfig {
         return events.allSatisfy { installed.contains($0.name) }
     }
 
-    /// Ada hook Bilah tapi dari versi lama (event baru belum terpasang).
-    static func needsUpdate(in settings: URL) -> Bool {
-        let installed = installedEvents(in: settings)
-        return !installed.isEmpty && !events.allSatisfy { installed.contains($0.name) }
+    private static func hooks(in settings: URL) -> [String: Any] {
+        guard let data = try? Data(contentsOf: settings),
+              let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return [:] }
+        return root["hooks"] as? [String: Any] ?? [:]
     }
 
-    static func isApprovalInstalled(in settings: URL) -> Bool { installedEvents(in: settings).contains(approvalEvent) }
+    /// Event yang berisi hook Bilah dari path mana pun (mis. sebelum app dipindah).
+    private static func bilahEvents(in settings: URL) -> Set<String> {
+        let all = hooks(in: settings)
+        return Set(all.keys.filter { ((all[$0] as? [Any]) ?? []).contains(where: isBilahEntry) })
+    }
+
+    /// Ada hook Bilah, tapi dari versi lama (event baru belum terpasang) atau path app yang lain.
+    static func needsUpdate(in settings: URL) -> Bool {
+        !bilahEvents(in: settings).isEmpty && !isInstalled(in: settings)
+    }
+
+    /// Hook izin Bilah terpasang (path mana pun; "Perbarui" menyesuaikan path-nya).
+    static func isApprovalInstalled(in settings: URL) -> Bool { bilahEvents(in: settings).contains(approvalEvent) }
 
     /// Hook PermissionRequest milik aplikasi lain (mis. Notchy): keduanya akan menunggu jawaban bersamaan.
     static func otherApprovalHooks(in settings: URL) -> [String] {

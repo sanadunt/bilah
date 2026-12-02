@@ -45,8 +45,16 @@ if arguments.count > 1 {
         Snapshot.run(path: arguments.count > 2 ? arguments[2] : "bilah-preview.png")
         exit(0)
     default:
-        break
+        // Perintah salah ketik lewat terminal (mis. `bilah notif`): jangan malah membuka Bilah kedua.
+        if !arguments[1].hasPrefix("-") {
+            FileHandle.standardError.write(Data(("Perintah tidak dikenal: \(arguments[1])\n\n" + ScriptBridge.usage + "\n").utf8))
+            exit(2)
+        }
     }
+} else if (arguments[0] as NSString).lastPathComponent == "bilah" {
+    // `bilah` tanpa argumen dari terminal (symlink): tampilkan bantuan, jangan buka aplikasinya.
+    print(ScriptBridge.usage)
+    exit(0)
 }
 
 let app = NSApplication.shared

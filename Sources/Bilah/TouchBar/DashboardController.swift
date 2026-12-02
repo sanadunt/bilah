@@ -135,8 +135,11 @@ final class DashboardController: NSObject, NSTouchBarDelegate, ObservableObject 
 
     func show() {
         guard let tb = touchBar else { return }
-        PrivateTouchBar.present(tb, placement: settings.hideControlStrip ? 1 : 0, trayID: Self.trayID)
         isShown = true
+        // Overlay (alert izin, game, slider) sedang terbuka: jangan ditutupi dashboard. closeOverlay() akan
+        // menampilkan dashboard lagi setelah overlay ditutup.
+        guard overlayBar == nil else { return }
+        PrivateTouchBar.present(tb, placement: settings.hideControlStrip ? 1 : 0, trayID: Self.trayID)
         tick()
         measureRegion()
     }
@@ -207,6 +210,11 @@ final class DashboardController: NSObject, NSTouchBarDelegate, ObservableObject 
     private func openOverlay(_ new: Overlay) {
         guard available else { return }
         if case .slider(let kind) = new, !kind.isAvailable { return }
+        // Alert yang sedang tampil ditimpa game/slider/panel: kembalikan ke antrean, muncul lagi setelahnya.
+        if case .alert = new {} else if let current = currentAlert {
+            pendingAlerts.insert(current, at: 0)
+            currentAlert = nil
+        }
         if let old = overlayBar { PrivateTouchBar.dismiss(old) }
         overlay = new
         let tb = NSTouchBar()
@@ -281,7 +289,7 @@ final class DashboardController: NSObject, NSTouchBarDelegate, ObservableObject 
         pendingAlerts.removeAll { $0.id == alertID }
         guard currentAlert?.id == alertID else { return }
         currentAlert = nil
-        closeOverlay()
+        if case .alert = overlay { closeOverlay() }
     }
 
     func hasAlert(_ id: String) -> Bool { currentAlert?.id == id || pendingAlerts.contains { $0.id == id } }
@@ -308,8 +316,12 @@ final class DashboardController: NSObject, NSTouchBarDelegate, ObservableObject 
 
     private func makeAlertView(_ alert: BarAlert) -> AlertView {
         let v = AlertView(alert: alert, width: regionWidth - 38)
+        let shownAt = CACurrentMediaTime()
         v.onHit = { [weak self] hit in
             guard let self, self.currentAlert?.id == alert.id else { return }
+            // Alert berikutnya muncul di posisi yang sama: abaikan ketukan dalam 0,7 detik pertama supaya
+            // ketuk ganda tidak mengizinkan permintaan yang belum sempat dibaca.
+            if !alert.buttons.isEmpty, CACurrentMediaTime() - shownAt < 0.7 { return }
             switch hit {
             case .button(let i):
                 self.currentAlert = nil
@@ -449,6 +461,8 @@ final class DashboardController: NSObject, NSTouchBarDelegate, ObservableObject 
 
     /// Permintaan yang sudah dijadikan alert (id permintaan).
     private var shownApprovals: Set<String> = []
+    /// Sudah dijawab/ditutup pengguna di Touch Bar: jangan dimunculkan lagi walau filenya belum hilang.
+    private var handledApprovals: Set<String> = []
     private var approvalWatcher: DispatchSourceFileSystemObject?
 
     /// Pantau folder permintaan supaya alert muncul seketika, tidak menunggu tick berikutnya.
@@ -470,14 +484,22 @@ final class DashboardController: NSObject, NSTouchBarDelegate, ObservableObject 
         // Sudah dijawab di terminal, hook-nya habis waktu, atau fitur dimatikan.
         for gone in shownApprovals.subtracting(ids) { withdraw(alertID: "approval-" + gone) }
         shownApprovals.formIntersection(ids)
-        for request in pending where !shownApprovals.contains(request.id) {
+        handledApprovals.formIntersection(ids)
+        for request in pending where !handledApprovals.contains(request.id) {
+            // Baru, atau alert-nya sempat hilang (jaga-jaga): tampilkan.
+            guard !shownApprovals.contains(request.id) || !hasAlert("approval-" + request.id) else { continue }
             shownApprovals.insert(request.id)
             post(approvalAlert(request))
         }
     }
 
     private func approvalAlert(_ r: ClaudeApprovalRequest) -> BarAlert {
-        func answer(_ a: ClaudeApproval.Answer) -> () -> Void { { ClaudeApproval.answer(r.id, a) } }
+        func answer(_ a: ClaudeApproval.Answer) -> () -> Void {
+            { [weak self] in
+                self?.handledApprovals.insert(r.id)
+                ClaudeApproval.answer(r.id, a)
+            }
+        }
         var buttons = [BarAlert.Button(title: "Tolak", tint: Theme.red, action: answer(.deny))]
         if r.canAlways {
             buttons.append(BarAlert.Button(title: "Selalu", tint: Theme.teal, action: answer(.always)))
@@ -488,13 +510,17 @@ final class DashboardController: NSObject, NSTouchBarDelegate, ObservableObject 
         return BarAlert(
             id: "approval-" + r.id, symbol: "hand.raised.fill", tint: Theme.amber,
             title: "Claude minta izin · \(r.project)", detail: detail, buttons: buttons, priority: .high, timeout: nil,
-            onTap: {
+            onTap: { [weak self] in
                 // Ketuk badan alert: buka terminal/aplikasi sesi itu dan jawab di sana.
+                self?.handledApprovals.insert(r.id)
                 ClaudeApproval.answer(r.id, .skip)
                 if let pid = r.appPID { AppLauncher.open(pid: pid, fallbackBundleID: r.appBundle) }
                 else if let id = r.appBundle { AppLauncher.open(bundleID: id) }
             },
-            onDismiss: { ClaudeApproval.answer(r.id, .skip) })
+            onDismiss: { [weak self] in
+                self?.handledApprovals.insert(r.id)
+                ClaudeApproval.answer(r.id, .skip)
+            })
     }
 
     // MARK: Kabar dari skrip dan pemilih warna

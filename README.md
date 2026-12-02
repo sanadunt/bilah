@@ -13,6 +13,9 @@ Dashboard Touch Bar untuk MacBook Pro. Tampil di semua aplikasi, bukan cuma saat
 | Jam | Jam dan tanggal | – |
 | Peliharaan | Anjing dan kucing animasi: jalan, lari, duduk, tidur, joget saat musik diputar, kadang kejar-kejaran | Ketuk peliharaan untuk mengelus (❤ + namanya muncul); ketuk tempat kosong untuk memanggilnya |
 | Dock | Salinan Dock: ikon aplikasi, titik yang sedang jalan, badge notifikasi. Urutan: sesuai Dock, terakhir dibuka, yang sedang jalan, atau abjad. Ukuran ikon kecil/sedang/besar | Buka aplikasinya; +N untuk halaman ikon berikutnya |
+| Kuota Claude Code | Sisa limit 5 jam dan mingguan + hitung mundur reset, per akun | Ganti akun (kalau lebih dari satu) |
+| Tombol keyboard | F1–F12 + Esc, atau set tombol sendiri (⌘B, ⌘R…). Ganti set otomatis sesuai aplikasi: Godot, Xcode | Kirim tombolnya ke aplikasi yang aktif |
+| Status skrip | Chip dari perintah `bilah status` (mis. "Build OK", "CI merah") | Tandai sudah dibaca (hapus) |
 | Pintasan cepat | Tombol favorit yang kamu pin (default: kecerahan, volume, screenshot, notifikasi) | Jalankan pintasan; ⊞ membuka panel semua pintasan |
 
 ## Halaman Info
@@ -112,6 +115,47 @@ Hook-nya hanya menulis file kecil di `~/Library/Application Support/Bilah/claude
 - Saat Claude bekerja, baris kedua widget menunjukkan tool yang sedang dipakai, mis. "bilah · Edit · Widget.swift".
 - Ketuk sesi untuk membuka aplikasi tempat sesi itu berjalan (Terminal, iTerm, VS Code, atau app Claude). Titik-titik di kanan = pindah sesi.
 - Peliharaan lompat senang setiap Claude selesai bekerja.
+- Baris kedua juga menampilkan branch git proyeknya, mis. "bilah · main ●3 ↑2" (●N = file berubah, ↑N = commit belum di-push).
+
+### Jawab izin dari Touch Bar
+
+![Izin Claude](docs/preview-izin.png)
+
+Nyalakan **Jawab izin dari Touch Bar** di halaman Claude Code (per `settings.json`). Saat Claude minta izin, Touch Bar langsung menampilkan **Tolak · Selalu · Izinkan**, walau dashboard sedang diciutkan. Dialog di terminal tetap muncul, dan jawaban mana pun yang duluan yang dipakai. "Selalu" menyimpan aturan yang ditawarkan Claude, sama seperti "Yes, and don't ask again". Ketuk teksnya untuk membuka terminal sesi itu.
+
+Kalau tidak dijawab dalam waktu tunggu (bawaan 1 menit), hook menyerah dan kamu tinggal menjawab di terminal. Kalau ada aplikasi lain yang juga memasang hook izin (mis. Notchy), halaman Claude Code memberi peringatan: sebaiknya pakai salah satu.
+
+### Meteran kuota
+
+![Kuota, tombol keyboard, status skrip](docs/preview-paket1.png)
+
+Pasang **Meteran kuota** di halaman Claude Code. Bilah membaca `rate_limits` dari statusLine Claude Code (akun Pro/Max, muncul setelah respons pertama di sesi). Kalau kamu sudah punya statusLine, Bilah meneruskannya, jadi baris status di terminal tetap sama. Copot = statusLine lama dikembalikan.
+
+## Tombol keyboard
+
+![Godot, Xcode, snippet](docs/preview-godot.png)
+
+Touch Bar Bilah menutupi baris F1–F12 dan Esc. Widget **Tombol keyboard** mengembalikannya, plus tombol apa pun yang kamu rekam (jendela Bilah › **Tombol keyboard**). Ada preset **Godot** (▶ Main ⌘B, Scene ⌘R, Jeda ⌘⌃Y, Stop ⌘.) dan **Xcode** (Build, Run, Stop, Test, Clean) yang otomatis muncul saat aplikasinya aktif.
+
+## Snippet & pemilih warna
+
+Di halaman **Pintasan** › **Tambah** › **Snippet teks…**: tombol yang menempel teks ke aplikasi aktif, mis. prompt Claude "lanjut" atau "/compact" (opsional langsung tekan Return). Bisa pakai `{tanggal}`, `{jam}`, `{clipboard}`. Clipboard-mu dikembalikan seperti semula.
+
+**Pemilih warna layar** (tombol bawaan baru) menyalin warna di layar sebagai HEX, `rgb()`, `Color("#…")` Godot, atau SwiftUI. Formatnya diatur di halaman Pintasan.
+
+## Skrip: bilah notify & bilah status
+
+Pasang perintah `bilah` di jendela Bilah › **Skrip & status**, lalu:
+
+```bash
+swift build && bilah notify "Build OK" --warna hijau || bilah notify "Build gagal" --warna merah
+```
+
+```bash
+bilah status ci "CI hijau" --warna hijau --lama 1j
+```
+
+`notify` muncul sekali di Touch Bar; `status` menetap di widget **Status skrip** sampai diketuk atau kedaluwarsa.
 
 ## Pengingat istirahat
 

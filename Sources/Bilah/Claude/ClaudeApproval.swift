@@ -20,6 +20,8 @@ struct ClaudeApprovalRequest: Codable, Equatable {
     /// Aplikasi tempat sesi berjalan, untuk dibuka saat alert diketuk.
     var appPID: Int32?
     var appBundle: String?
+    /// Subagen yang meminta (nil = percakapan utama); subagen paralel punya dialognya sendiri.
+    var agent: String?
 }
 
 /// Setelan yang dibaca hook (proses terpisah, jadi lewat file, bukan UserDefaults aplikasi).
@@ -108,12 +110,13 @@ enum ClaudeApproval {
 
     /// Tool sudah jalan/gagal atau giliran berakhir: permintaan yang masih menunggu untuk sesi itu sudah dijawab
     /// di terminal. Hapus filenya supaya hook yang menunggu keluar dan alert di Touch Bar hilang.
-    static func clear(session: String, key: String?) {
+    static func clear(session: String, key: String?, onlyAgent: String?? = .none) {
         let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
         for f in files where f.pathExtension == "json" && f.lastPathComponent != "config.json" {
             guard let data = try? Data(contentsOf: f),
                   let r = try? JSONDecoder().decode(ClaudeApprovalRequest.self, from: data),
                   r.session == session, key == nil || r.key == key else { continue }
+            if case .some(let agent) = onlyAgent, r.agent != agent { continue }
             remove(r.id)
         }
     }
@@ -129,14 +132,20 @@ enum ClaudeApproval {
         guard config.enabled, isBilahRunning() else { return }
 
         let suggestion = (payload["permission_suggestions"] as? [[String: Any]])?
-            .first { ($0["type"] as? String) == "addRules" && ($0["behavior"] as? String) == "allow" }
-        let alwaysLabel = ((suggestion?["rules"] as? [[String: Any]])?.first?["ruleContent"] as? String)
+            .first { ($0["type"] as? String) == "addRules" && ($0["behavior"] as? String) == "allow"
+                && !(($0["rules"] as? [[String: Any]]) ?? []).isEmpty }
+        // Label harus mencakup SEMUA aturan yang ikut terkirim saat "Selalu" ditekan.
+        let alwaysLabel = suggestion.map { ruleLabel(($0["rules"] as? [[String: Any]]) ?? []) }
         let now = Date().timeIntervalSince1970
+        // Claude menampilkan satu dialog izin per sesi: permintaan baru berarti yang lama sudah dijawab
+        // (mis. ditolak di terminal, yang tidak memicu event apa pun).
+        let agent = payload["agent_id"] as? String
+        clear(session: session.id, key: nil, onlyAgent: .some(agent))
         let request = ClaudeApprovalRequest(
             id: UUID().uuidString, session: session.id, project: session.project,
             detail: ClaudeHook.describeTool(payload) ?? tool, key: key(payload),
             canAlways: suggestion != nil, alwaysLabel: alwaysLabel, created: now, deadline: now + config.wait,
-            hookPID: getpid(), appPID: session.appPID, appBundle: session.appBundle)
+            hookPID: getpid(), appPID: session.appPID, appBundle: session.appBundle, agent: agent)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         guard let data = try? JSONEncoder().encode(request),
               (try? data.write(to: requestURL(request.id), options: .atomic)) != nil else { return }
@@ -168,6 +177,19 @@ enum ClaudeApproval {
             }
             Thread.sleep(forTimeInterval: 0.1)
         }
+    }
+
+    /// "npm test:*, rm:*" atau "mcp__x (semua)", maks. dua aturan + "+N".
+    static func ruleLabel(_ rules: [[String: Any]]) -> String {
+        let names = rules.map { r -> String in
+            let tool = r["toolName"] as? String ?? "?"
+            if let content = r["ruleContent"] as? String, !content.isEmpty {
+                return tool == "Bash" ? content : "\(tool)(\(content))"
+            }
+            return "\(tool) (semua)"
+        }
+        let shown = names.prefix(2).joined(separator: ", ")
+        return names.count > 2 ? shown + " +\(names.count - 2)" : shown
     }
 
     private static func isBilahRunning() -> Bool {

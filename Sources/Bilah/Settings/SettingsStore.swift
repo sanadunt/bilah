@@ -113,10 +113,14 @@ final class SettingsStore: ObservableObject {
         claudeApprovalWait = defaults.object(forKey: "claudeApprovalWait") as? Double ?? 60
         claudeShowBranch = defaults.object(forKey: "claudeShowBranch") as? Bool ?? true
         colorFormat = defaults.string(forKey: "colorFormat").flatMap(ColorFormat.init(rawValue:)) ?? .hex
-        let sets = defaults.data(forKey: "keySets").flatMap { try? JSONDecoder().decode([KeySet].self, from: $0) }
-            ?? KeySet.defaults
+        let decoded = defaults.data(forKey: "keySets").flatMap { try? JSONDecoder().decode([KeySet].self, from: $0) }
+        let sets = decoded.flatMap { $0.isEmpty ? nil : $0 } ?? KeySet.defaults
         keySets = sets
-        defaultKeySet = defaults.string(forKey: "defaultKeySet").flatMap(UUID.init(uuidString:)) ?? sets[0].id
+        // Set bawaan dibuat dengan UUID baru: simpan sekarang (didSet tidak jalan di init), supaya pilihan
+        // "Set bawaan" tetap cocok setelah Bilah dibuka ulang.
+        if decoded == nil { defaults.set(try? JSONEncoder().encode(sets), forKey: "keySets") }
+        let savedDefault = defaults.string(forKey: "defaultKeySet").flatMap(UUID.init(uuidString:))
+        defaultKeySet = sets.contains { $0.id == savedDefault } ? savedDefault! : sets[0].id
         keysFollowApp = defaults.object(forKey: "keysFollowApp") as? Bool ?? true
         if !pages.indices.contains(currentPage) { currentPage = 0 }
         Theme.pillStyle = pillStyle

@@ -50,7 +50,10 @@ enum ClaudeUsage {
     static func accountName(forConfigDir dir: String) -> String {
         let name = (dir as NSString).lastPathComponent
         if name == ".claude" || name.isEmpty { return "utama" }
-        return name.hasPrefix(".claude-") ? String(name.dropFirst(".claude-".count)) : name
+        guard name.hasPrefix(".claude-") else { return name }
+        let short = String(name.dropFirst(".claude-".count))
+        // Jangan sampai bentrok dengan akun bawaan.
+        return short == "utama" ? name : short
     }
 
     // MARK: Mode `Bilah statusline`
@@ -58,9 +61,14 @@ enum ClaudeUsage {
     /// Dipanggil Claude Code sebagai statusLine. Simpan rate_limits, lalu jalankan statusLine lama pengguna
     /// (kalau ada) dengan input yang sama dan teruskan outputnya, jadi baris status di terminal tidak berubah.
     static func runStatusLine(_ args: [String]) -> Int32 {
+        // Perintah lanjutan yang tidak membaca stdin tidak boleh membuat proses ini mati karena SIGPIPE.
+        signal(SIGPIPE, SIG_IGN)
         let input = FileHandle.standardInput.readDataToEndOfFile()
         let json = (try? JSONSerialization.jsonObject(with: input)) as? [String: Any] ?? [:]
-        let account = value(after: "--akun", in: args) ?? "utama"
+        // Akun ditentukan folder konfigurasi yang benar-benar dipakai sesi ini (CLAUDE_CONFIG_DIR),
+        // bukan dari file tempat statusLine dipasang (settings proyek bisa dipakai banyak akun).
+        let account = ProcessInfo.processInfo.environment["CLAUDE_CONFIG_DIR"].map(accountName(forConfigDir:))
+            ?? value(after: "--akun", in: args) ?? "utama"
         let snapshot = record(json, account: account)
 
         if let encoded = value(after: "--chain", in: args), let data = Data(base64Encoded: encoded),
@@ -84,15 +92,26 @@ enum ClaudeUsage {
                   let resets = (w["resets_at"] as? NSNumber)?.doubleValue else { return nil }
             return ClaudeUsageWindow(percent: pct, resets: resets)
         }
-        // rate_limits baru ada setelah respons API pertama di sesi; sebelum itu pertahankan angka lama.
+        // Banyak sesi menulis ke akun yang sama, dan sesi yang diam terus mengirim angka lamanya
+        // (refreshInterval). Gabungkan per jendela: ambil jendela yang lebih baru, atau angka yang lebih besar
+        // untuk jendela yang sama (pemakaian dalam satu jendela hanya naik).
         var s = (try? Data(contentsOf: file(account))).flatMap { try? JSONDecoder().decode(ClaudeUsageSnapshot.self, from: $0) }
             ?? ClaudeUsageSnapshot(account: account, updated: 0)
-        let five = window("five_hour"), seven = window("seven_day")
-        if five != nil || seven != nil || json["rate_limits"] != nil {
-            s.fiveHour = five
-            s.sevenDay = seven
-            s.updated = Date().timeIntervalSince1970
+        let now = Date().timeIntervalSince1970
+        var accepted = false
+        func merge(_ stored: ClaudeUsageWindow?, _ incoming: ClaudeUsageWindow?) -> ClaudeUsageWindow? {
+            guard let incoming, incoming.resets > now else { return stored }
+            guard let stored, stored.resets > now else { accepted = true; return incoming }
+            if incoming.resets > stored.resets + 60 { accepted = true; return incoming }
+            if abs(incoming.resets - stored.resets) <= 60 {
+                if incoming.percent >= stored.percent { accepted = true; return incoming }
+                return stored
+            }
+            return stored // jendela lama dari sesi yang sudah diam
         }
+        s.fiveHour = merge(s.fiveHour, window("five_hour"))
+        s.sevenDay = merge(s.sevenDay, window("seven_day"))
+        if accepted { s.updated = now }
         if let model = (json["model"] as? [String: Any])?["display_name"] as? String { s.model = model }
         if s.updated > 0 {
             try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -110,8 +129,12 @@ enum ClaudeUsage {
         p.standardOutput = stdout
         p.standardError = FileHandle.standardError
         do { try p.run() } catch { return 1 }
-        stdin.fileHandleForWriting.write(input)
-        try? stdin.fileHandleForWriting.close()
+        // Tulis stdin di latar sambil membaca stdout, supaya input/output besar tidak saling menunggu.
+        let writer = stdin.fileHandleForWriting
+        DispatchQueue.global().async {
+            try? writer.write(contentsOf: input)
+            try? writer.close()
+        }
         let out = stdout.fileHandleForReading.readDataToEndOfFile()
         p.waitUntilExit()
         FileHandle.standardOutput.write(out)
@@ -151,9 +174,21 @@ enum StatusLineConfig {
         return command.contains("Bilah") && command.contains(" statusline")
     }
 
-    static func isInstalled(in settings: URL) -> Bool {
-        isBilah((load(settings)?["statusLine"] as? [String: Any])?["command"] as? String)
+    private static func currentCommand(_ settings: URL) -> String? {
+        (load(settings)?["statusLine"] as? [String: Any])?["command"] as? String
     }
+
+    /// Terpasang untuk executable Bilah yang sekarang.
+    static func isInstalled(in settings: URL) -> Bool {
+        currentCommand(settings)?.hasPrefix(quote(HookConfig.currentExecutable) + " statusline ") ?? false
+    }
+
+    /// Milik Bilah tapi menunjuk ke path lama (app dipindah): baris status di terminal bisa kosong. Perlu Perbarui.
+    static func needsUpdate(in settings: URL) -> Bool {
+        isBilah(currentCommand(settings)) && !isInstalled(in: settings)
+    }
+
+    private static func quote(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
 
     /// Perintah statusLine lama yang diteruskan (nil = tidak ada).
     static func chainedCommand(in settings: URL) -> String? {
@@ -166,7 +201,6 @@ enum StatusLineConfig {
     }
 
     static func command(account: String, chain: String?) -> String {
-        func quote(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
         var cmd = quote(HookConfig.currentExecutable) + " statusline --akun " + quote(account)
         if let chain, !chain.isEmpty { cmd += " --chain '" + Data(chain.utf8).base64EncodedString() + "'" }
         return cmd

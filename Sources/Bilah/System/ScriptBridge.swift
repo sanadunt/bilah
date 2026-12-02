@@ -167,11 +167,19 @@ enum ScriptBridge {
         (try? FileManager.default.destinationOfSymbolicLink(atPath: linkURL.path)) == HookConfig.currentExecutable
     }
 
+    /// Symlink yang menunjuk ke executable Bilah (versi/path mana pun); symlink lain tidak pernah dihapus.
+    private static func isBilahLink(_ destination: String) -> Bool {
+        destination == HookConfig.currentExecutable || destination.hasSuffix("/Bilah.app/Contents/MacOS/Bilah")
+            || destination.hasSuffix("/.build/debug/Bilah") || destination.hasSuffix("/.build/release/Bilah")
+    }
+
     static func installLink() throws {
         let fm = FileManager.default
         try fm.createDirectory(at: linkDirectory, withIntermediateDirectories: true)
-        if (try? fm.destinationOfSymbolicLink(atPath: linkURL.path)) != nil { try fm.removeItem(at: linkURL) }
-        guard !fm.fileExists(atPath: linkURL.path) else {
+        if let dest = try? fm.destinationOfSymbolicLink(atPath: linkURL.path), isBilahLink(dest) {
+            try fm.removeItem(at: linkURL)
+        }
+        guard (try? fm.attributesOfItem(atPath: linkURL.path)) == nil else {
             throw NSError(domain: "Bilah", code: 2,
                           userInfo: [NSLocalizedDescriptionKey: "Sudah ada file bernama bilah di \(linkDirectory.path) (bukan milik Bilah)."])
         }
@@ -179,7 +187,7 @@ enum ScriptBridge {
     }
 
     static func removeLink() throws {
-        guard (try? FileManager.default.destinationOfSymbolicLink(atPath: linkURL.path)) != nil else { return }
+        guard let dest = try? FileManager.default.destinationOfSymbolicLink(atPath: linkURL.path), isBilahLink(dest) else { return }
         try FileManager.default.removeItem(at: linkURL)
     }
 }

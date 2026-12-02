@@ -29,7 +29,9 @@ final class GitInfo {
     /// Status terakhir yang diketahui (bisa nil); minta baca ulang di latar kalau sudah > 10 detik.
     func status(for dir: String, changed: @escaping () -> Void) -> Status? {
         let cached = cache[dir]
-        if (cached.map { Date().timeIntervalSince($0.at) > 10 } ?? true), !loading.contains(dir), let git = Self.executable {
+        // Bukan repo atau git terlalu lambat (dihentikan setelah 3 dtk): jangan dicoba tiap 10 detik.
+        let maxAge: TimeInterval = cached?.status == nil ? 120 : 10
+        if (cached.map { Date().timeIntervalSince($0.at) > maxAge } ?? true), !loading.contains(dir), let git = Self.executable {
             loading.insert(dir)
             queue.async { [weak self] in
                 let status = Self.read(dir, git: git)

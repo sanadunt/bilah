@@ -1215,6 +1215,7 @@ private struct ClaudePage: View {
         var approvals = false
         var otherApprovals: [String] = []
         var statusLine = false
+        var statusLineNeedsUpdate = false
         var chained: String?
     }
 
@@ -1325,8 +1326,9 @@ private struct ClaudePage: View {
             ForEach(files, id: \.self) { url in
                 let st = hookState[url] ?? HookState()
                 HStack {
-                    Image(systemName: st.statusLine ? "checkmark.circle.fill" : "circle.dashed")
-                        .foregroundStyle(st.statusLine ? .green : .secondary)
+                    Image(systemName: st.statusLine ? "checkmark.circle.fill"
+                          : st.statusLineNeedsUpdate ? "arrow.triangle.2.circlepath.circle.fill" : "circle.dashed")
+                        .foregroundStyle(st.statusLine ? .green : st.statusLineNeedsUpdate ? .orange : .secondary)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(Self.shortPath(url)).font(.system(.body, design: .monospaced)).lineLimit(1)
                         if let chained = st.chained {
@@ -1335,7 +1337,11 @@ private struct ClaudePage: View {
                         }
                     }
                     Spacer(minLength: 8)
-                    if st.statusLine {
+                    if st.statusLineNeedsUpdate {
+                        Button("Perbarui") { run { try StatusLineConfig.install(into: url) } }
+                            .buttonStyle(.borderedProminent)
+                    }
+                    if st.statusLine || st.statusLineNeedsUpdate {
                         Button("Copot") { run { try StatusLineConfig.uninstall(from: url) } }
                     } else {
                         Button("Pasang") { run { try StatusLineConfig.install(into: url) } }
@@ -1411,7 +1417,9 @@ private struct ClaudePage: View {
                                  approvals: HookConfig.isApprovalInstalled(in: url),
                                  otherApprovals: HookConfig.otherApprovalHooks(in: url),
                                  statusLine: StatusLineConfig.isInstalled(in: url),
-                                 chained: StatusLineConfig.isInstalled(in: url) ? StatusLineConfig.chainedCommand(in: url) : nil)
+                                 statusLineNeedsUpdate: StatusLineConfig.needsUpdate(in: url),
+                                 chained: StatusLineConfig.isInstalled(in: url) || StatusLineConfig.needsUpdate(in: url)
+                                     ? StatusLineConfig.chainedCommand(in: url) : nil)
         }
         hookState = out
     }

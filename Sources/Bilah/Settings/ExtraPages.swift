@@ -7,9 +7,24 @@ struct KeysPage: View {
     @ObservedObject var store: SettingsStore
     @State private var selected: UUID?
 
-    private var index: Int? {
+    /// Set yang sedang diedit (selalu dicari lewat id, bukan index, supaya aman saat set dihapus).
+    private var editingID: UUID? {
         let id = selected ?? store.defaultKeySet
-        return store.keySets.firstIndex { $0.id == id } ?? (store.keySets.isEmpty ? nil : 0)
+        return store.keySets.contains { $0.id == id } ? id : store.keySets.first?.id
+    }
+
+    private func setBinding(_ id: UUID) -> Binding<KeySet> {
+        Binding(get: { store.keySets.first { $0.id == id } ?? KeySet(id: id, name: "", keys: []) },
+                set: { new in
+                    guard let i = store.keySets.firstIndex(where: { $0.id == id }) else { return }
+                    store.keySets[i] = new
+                })
+    }
+
+    private func updateKey(set: UUID, key: UUID, _ change: (inout KeyButton) -> Void) {
+        guard let s = store.keySets.firstIndex(where: { $0.id == set }),
+              let k = store.keySets[s].keys.firstIndex(where: { $0.id == key }) else { return }
+        change(&store.keySets[s].keys[k])
     }
 
     var body: some View {
@@ -22,8 +37,7 @@ struct KeysPage: View {
                     }
                     Toggle("Ganti set otomatis sesuai aplikasi yang aktif", isOn: $store.keysFollowApp)
                     HStack {
-                        Picker("Edit set", selection: Binding(get: { index.map { store.keySets[$0].id } },
-                                                              set: { selected = $0 })) {
+                        Picker("Edit set", selection: Binding(get: { editingID }, set: { selected = $0 })) {
                             ForEach(store.keySets) { Text($0.name).tag(Optional($0.id)) }
                         }
                         Menu("Tambah set") {
@@ -40,20 +54,25 @@ struct KeysPage: View {
                         .foregroundStyle(.secondary)
                 }
 
-                if let i = index {
-                    Section("Set “\(store.keySets[i].name)”") {
-                        TextField("Nama set", text: $store.keySets[i].name)
-                        AppsRow(apps: $store.keySets[i].apps)
-                        Button("Hapus set ini", role: .destructive) { remove(at: i) }
+                if let id = editingID {
+                    let set = setBinding(id)
+                    Section("Set “\(set.wrappedValue.name)”") {
+                        TextField("Nama set", text: set.name)
+                        AppsRow(apps: set.apps)
+                        Button("Hapus set ini", role: .destructive) { remove(id) }
                             .disabled(store.keySets.count <= 1)
                     }
                     Section {
-                        ForEach($store.keySets[i].keys) { $key in
-                            KeyRow(key: $key) { store.keySets[i].keys.removeAll { $0.id == key.id } }
+                        ForEach(set.wrappedValue.keys) { key in
+                            KeyRow(key: key,
+                                   onTitle: { title in updateKey(set: id, key: key.id) { $0.title = title } },
+                                   onStroke: { stroke in updateKey(set: id, key: key.id) { $0.stroke = stroke } },
+                                   onDelete: { set.wrappedValue.keys.removeAll { $0.id == key.id } })
+                                .id(key.id)
                         }
-                        .onMove { store.keySets[i].keys.move(fromOffsets: $0, toOffset: $1) }
+                        .onMove { set.wrappedValue.keys.move(fromOffsets: $0, toOffset: $1) }
                         Button {
-                            store.keySets[i].keys.append(KeyButton(title: "", stroke: KeyStroke(keyCode: 53)))
+                            set.wrappedValue.keys.append(KeyButton(title: "", stroke: KeyStroke(keyCode: 53)))
                         } label: {
                             Label("Tambah tombol", systemImage: "plus")
                         }
@@ -77,10 +96,9 @@ struct KeysPage: View {
         selected = s.id
     }
 
-    private func remove(at i: Int) {
+    private func remove(_ id: UUID) {
         guard store.keySets.count > 1 else { return }
-        let id = store.keySets[i].id
-        store.keySets.remove(at: i)
+        store.keySets.removeAll { $0.id == id }
         if store.defaultKeySet == id { store.defaultKeySet = store.keySets[0].id }
         selected = store.keySets[0].id
     }
@@ -127,15 +145,24 @@ private struct AppsRow: View {
 }
 
 private struct KeyRow: View {
-    @Binding var key: KeyButton
+    let key: KeyButton
+    let onTitle: (String) -> Void
+    /// Dipanggil lewat id tombol (bukan binding ber-index), jadi aman walau baris lain dihapus saat merekam.
+    let onStroke: (KeyStroke) -> Void
     let onDelete: () -> Void
     @State private var recording = false
     @State private var monitor: Any?
 
+    private func toggled(_ change: (inout KeyStroke) -> Void) {
+        var s = key.stroke
+        change(&s)
+        onStroke(s)
+    }
+
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: "line.3.horizontal").foregroundStyle(.tertiary)
-            TextField("Label", text: $key.title, prompt: Text("Label (opsional)"))
+            TextField("Label", text: Binding(get: { key.title }, set: onTitle), prompt: Text("Label (opsional)"))
                 .labelsHidden()
                 .textFieldStyle(.roundedBorder)
                 .frame(minWidth: 70, idealWidth: 130, maxWidth: 170)
@@ -150,7 +177,7 @@ private struct KeyRow: View {
             Button(recording ? "Batal" : "Rekam") { recording ? stop() : start() }
             Menu {
                 ForEach(KeyNames.pickable, id: \.code) { item in
-                    Button(item.name) { key.stroke.keyCode = item.code }
+                    Button(item.name) { toggled { $0.keyCode = item.code } }
                 }
             } label: {
                 Image(systemName: "keyboard")
@@ -158,28 +185,33 @@ private struct KeyRow: View {
             .menuIndicator(.hidden)
             .fixedSize()
             .help("Pilih tombol khusus (F1–F12, Esc, panah…)")
-            modifier("⌃", $key.stroke.control)
-            modifier("⌥", $key.stroke.option)
-            modifier("⇧", $key.stroke.shift)
-            modifier("⌘", $key.stroke.command)
-            Button(action: onDelete) { Image(systemName: "trash") }.buttonStyle(.borderless)
+            modifier("⌃", key.stroke.control) { toggled { $0.control.toggle() } }
+            modifier("⌥", key.stroke.option) { toggled { $0.option.toggle() } }
+            modifier("⇧", key.stroke.shift) { toggled { $0.shift.toggle() } }
+            modifier("⌘", key.stroke.command) { toggled { $0.command.toggle() } }
+            Button {
+                stop()
+                onDelete()
+            } label: { Image(systemName: "trash") }
+                .buttonStyle(.borderless)
         }
         .onDisappear(perform: stop)
     }
 
-    private func modifier(_ symbol: String, _ on: Binding<Bool>) -> some View {
-        Button(symbol) { on.wrappedValue.toggle() }
+    private func modifier(_ symbol: String, _ on: Bool, _ action: @escaping () -> Void) -> some View {
+        Button(symbol, action: action)
             .buttonStyle(.borderless)
-            .font(.system(size: 13, weight: on.wrappedValue ? .bold : .regular))
-            .foregroundStyle(on.wrappedValue ? Color.accentColor : Color.secondary)
+            .font(.system(size: 13, weight: on ? .bold : .regular))
+            .foregroundStyle(on ? Color.accentColor : Color.secondary)
             .frame(width: 18)
     }
 
     private func start() {
         stop()
         recording = true
+        let record = onStroke
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            key.stroke = KeyStroke(event: event)
+            record(KeyStroke(event: event))
             stop()
             return nil
         }

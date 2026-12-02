@@ -23,14 +23,21 @@ enum SnippetPaster {
         return out
     }
 
+    /// Isi clipboard asli yang menunggu dikembalikan. Snippet yang diketuk beruntun memakai salinan yang sama,
+    /// jadi yang dikembalikan tetap clipboard pengguna, bukan teks snippet sebelumnya.
+    private static var pendingRestore: [NSPasteboardItem]?
+    private static var generation = 0
+
     static func paste(_ text: String, enter: Bool) {
         let pb = NSPasteboard.general
-        // Simpan isi clipboard sekarang (semua tipe) untuk dikembalikan.
-        let saved: [NSPasteboardItem] = (pb.pasteboardItems ?? []).map { item in
+        let saved: [NSPasteboardItem] = pendingRestore ?? (pb.pasteboardItems ?? []).map { item in
             let copy = NSPasteboardItem()
             for type in item.types { if let data = item.data(forType: type) { copy.setData(data, forType: type) } }
             return copy
         }
+        pendingRestore = saved
+        generation += 1
+        let mine = generation
         pb.clearContents()
         let item = NSPasteboardItem()
         item.setString(text, forType: .string)
@@ -46,7 +53,10 @@ enum SnippetPaster {
         }
         // Kembalikan clipboard lama, kecuali pengguna sudah menyalin hal lain sementara itu.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
-            guard pb.changeCount == ours else { return }
+            // Ada snippet yang lebih baru: dia yang mengembalikan nanti.
+            guard mine == generation else { return }
+            pendingRestore = nil
+            guard pb.changeCount == ours else { return } // pengguna sudah menyalin hal lain
             pb.clearContents()
             if !saved.isEmpty { pb.writeObjects(saved) }
         }
