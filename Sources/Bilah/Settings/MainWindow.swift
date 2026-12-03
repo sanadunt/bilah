@@ -474,7 +474,7 @@ private struct ShortcutRow: View {
             if b.isToggle { parts.append("nyala/mati") }
             if b.needsAccessibility { parts.append("butuh Aksesibilitas") }
             if b == .notificationCenter, SystemActions.menuClockIgnoresPress, SymbolicHotKey.notificationCenter == nil {
-                parts.append("macOS 27: Bilah mengklik jam di menu bar. Lebih mulus: atur pintasan \"Show Notification Center\" di System Settings › Keyboard › Keyboard Shortcuts › Mission Control")
+                parts.append("macOS 27: dibuka lewat fn-N. Kalau tidak mempan, atur pintasan \"Show Notification Center\" di System Settings › Keyboard › Keyboard Shortcuts › Mission Control")
             }
         }
         return parts.joined(separator: " · ")

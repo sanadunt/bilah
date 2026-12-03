@@ -123,9 +123,10 @@ enum SystemActions {
     static var menuClockIgnoresPress: Bool { ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27 }
 
     /// Buka Notification Center. Urutan:
-    /// 1. pintasan resmi "Show Notification Center" kalau pengguna mengaturnya (System Settings › Keyboard › Shortcuts);
-    /// 2. macOS 13–26: "klik" jam lewat Accessibility API;
-    /// 3. macOS 27+: klik mouse sungguhan di jam menu bar, lalu kursor dikembalikan.
+    /// 1. pintasan "Show Notification Center" kalau pengguna mengaturnya (System Settings › Keyboard › Shortcuts);
+    /// 2. macOS 13–26: "klik" jam lewat Accessibility API (jalan juga di layar penuh);
+    /// 3. macOS 27+: fn-N, pintasan bawaan Apple "Show or hide Notification Center" (jalan di layar penuh);
+    ///    kalau panelnya tidak muncul, terakhir klik mouse di jam menu bar (tidak bisa saat layar penuh).
     @discardableResult
     static func openNotificationCenter() -> Bool {
         guard hasAccessibility else {
@@ -137,7 +138,22 @@ enum SystemActions {
             return true
         }
         if !menuClockIgnoresPress { return pressMenuExtra("com.apple.menuextra.clock") }
-        return clickMenuExtra("com.apple.menuextra.clock")
+        let before = notificationCenterWindows()
+        SystemShortcuts.keyCombo(45, .maskSecondaryFn) // fn-N
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+            // Tadinya tertutup dan tetap tidak ada jendela = fn-N tidak mempan; pakai klik jam.
+            // (Kalau tadinya terbuka, fn-N memang menutupnya: jangan dibuka lagi.)
+            if before == 0, notificationCenterWindows() == 0 { clickMenuExtra("com.apple.menuextra.clock") }
+        }
+        return true
+    }
+
+    /// Jumlah jendela di layar milik proses Notification Center.
+    private static func notificationCenterWindows() -> Int {
+        guard let pid = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.notificationcenterui")
+            .first?.processIdentifier else { return 0 }
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+        return list.filter { ($0[kCGWindowOwnerPID as String] as? Int32) == pid }.count
     }
 
     /// Buka Control Center (Focus, Wi-Fi, Bluetooth, dll).
