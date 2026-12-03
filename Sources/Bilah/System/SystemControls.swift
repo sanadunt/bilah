@@ -118,9 +118,27 @@ enum SystemActions {
         }
     }
 
-    /// Buka Notification Center dengan "mengklik" jam di menu bar lewat Accessibility API.
+    /// macOS 27+: ikon jam mengabaikan AXPress/AXShowMenu dan AXExpanded milik Notification Center hanya-baca,
+    /// jadi tidak ada jalan lewat Accessibility API.
+    static var menuClockIgnoresPress: Bool { ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27 }
+
+    /// Buka Notification Center. Urutan:
+    /// 1. pintasan resmi "Show Notification Center" kalau pengguna mengaturnya (System Settings › Keyboard › Shortcuts);
+    /// 2. macOS 13–26: "klik" jam lewat Accessibility API;
+    /// 3. macOS 27+: klik mouse sungguhan di jam menu bar, lalu kursor dikembalikan.
     @discardableResult
-    static func openNotificationCenter() -> Bool { pressMenuExtra("com.apple.menuextra.clock") }
+    static func openNotificationCenter() -> Bool {
+        guard hasAccessibility else {
+            requestAccessibility()
+            return false
+        }
+        if let hotkey = SymbolicHotKey.notificationCenter {
+            SystemShortcuts.keyCombo(hotkey.key, hotkey.flags)
+            return true
+        }
+        if !menuClockIgnoresPress { return pressMenuExtra("com.apple.menuextra.clock") }
+        return clickMenuExtra("com.apple.menuextra.clock")
+    }
 
     /// Buka Control Center (Focus, Wi-Fi, Bluetooth, dll).
     @discardableResult
@@ -134,16 +152,45 @@ enum SystemActions {
             requestAccessibility()
             return false
         }
-        // macOS 27 memindahkan ikon menu bar sistem ke proses MenuBarAgent dan membungkus tiap item dalam grup;
-        // macOS 13–26 menyimpannya langsung di ControlCenter.
+        guard let item = menuExtra(identifier) else { return false }
+        return AXUIElementPerformAction(item, kAXPressAction as CFString) == .success
+    }
+
+    /// Item menu bar sistem. macOS 27 memindahkannya ke proses MenuBarAgent dan membungkus tiap item dalam grup;
+    /// macOS 13–26 menyimpannya langsung di ControlCenter.
+    private static func menuExtra(_ identifier: String) -> AXUIElement? {
         for owner in ["com.apple.MenuBarAgent", "com.apple.controlcenter", "com.apple.systemuiserver"] {
             guard let process = NSRunningApplication.runningApplications(withBundleIdentifier: owner).first else { continue }
             let app = AXUIElementCreateApplication(process.processIdentifier)
             AXUIElementSetMessagingTimeout(app, 0.5)
-            guard let bar = element(app, "AXExtrasMenuBar"), let item = find(identifier, in: bar, depth: 3) else { continue }
-            return AXUIElementPerformAction(item, kAXPressAction as CFString) == .success
+            if let bar = element(app, "AXExtrasMenuBar"), let item = find(identifier, in: bar, depth: 3) { return item }
         }
-        return false
+        return nil
+    }
+
+    /// Klik mouse sungguhan di tengah item menu bar (koordinat global, kiri-atas), lalu kembalikan kursor.
+    @discardableResult
+    static func clickMenuExtra(_ identifier: String) -> Bool {
+        guard let item = menuExtra(identifier) else { return false }
+        var posRef: CFTypeRef?, sizeRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(item, kAXPositionAttribute as CFString, &posRef) == .success,
+              AXUIElementCopyAttributeValue(item, kAXSizeAttribute as CFString, &sizeRef) == .success,
+              let posRef, let sizeRef else { return false }
+        var origin = CGPoint.zero, size = CGSize.zero
+        AXValueGetValue(posRef as! AXValue, .cgPoint, &origin)
+        AXValueGetValue(sizeRef as! AXValue, .cgSize, &size)
+        guard size.width > 0, size.height > 0 else { return false }
+        let target = CGPoint(x: origin.x + size.width / 2, y: origin.y + size.height / 2)
+        let saved = CGEvent(source: nil)?.location
+        let source = CGEventSource(stateID: .hidSystemState)
+        for type in [CGEventType.leftMouseDown, .leftMouseUp] {
+            CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: target, mouseButton: .left)?
+                .post(tap: .cghidEventTap)
+        }
+        if let saved {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { CGWarpMouseCursorPosition(saved) }
+        }
+        return true
     }
 
     /// Cari elemen dengan AXIdentifier tertentu di bawah `parent` (maks. `depth` lapis).
@@ -167,5 +214,25 @@ enum SystemActions {
         guard AXUIElementCopyAttributeValue(parent, attribute as CFString, &value) == .success,
               let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
         return (value as! AXUIElement)
+    }
+}
+
+/// Pintasan keyboard sistem yang diatur pengguna (com.apple.symbolichotkeys).
+enum SymbolicHotKey {
+    /// 163 = "Show Notification Center" (System Settings › Keyboard › Keyboard Shortcuts › Mission Control).
+    static var notificationCenter: (key: CGKeyCode, flags: CGEventFlags)? { read(163) }
+
+    static func read(_ id: Int) -> (key: CGKeyCode, flags: CGEventFlags)? {
+        guard let all = UserDefaults(suiteName: "com.apple.symbolichotkeys")?.dictionary(forKey: "AppleSymbolicHotKeys"),
+              let entry = all[String(id)] as? [String: Any],
+              (entry["enabled"] as? NSNumber)?.boolValue == true,
+              let params = (entry["value"] as? [String: Any])?["parameters"] as? [NSNumber], params.count >= 3 else { return nil }
+        let key = params[1].intValue
+        // 65535 = tidak ada tombol.
+        guard key >= 0, key < 0xFFFF else { return nil }
+        let mods = UInt64(params[2].uint64Value)
+        // Bit modifier sama dengan NSEvent.ModifierFlags / CGEventFlags (⇧ 1<<17, ⌃ 1<<18, ⌥ 1<<19, ⌘ 1<<20, fn 1<<23).
+        let mask: UInt64 = (1 << 17) | (1 << 18) | (1 << 19) | (1 << 20) | (1 << 23)
+        return (CGKeyCode(key), CGEventFlags(rawValue: mods & mask))
     }
 }
