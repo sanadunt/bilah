@@ -9,8 +9,16 @@ VERSION="$(tr -d '[:space:]' < VERSION)"
 BUILD_NUMBER="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
 IDENTITY="${SIGN_IDENTITY:-Bilah Local Signing}"
 
-swift build -c release
-BIN="$(swift build -c release --show-bin-path)/Bilah"
+# Universal: Apple Silicon + Intel (MacBook Pro Touch Bar 2016–2020 semuanya Intel).
+# `swift build --arch a --arch b` butuh Xcode, jadi tiap arsitektur dibangun sendiri lalu digabung dengan lipo.
+SLICES=()
+for ARCH in arm64 x86_64; do
+    swift build -c release --arch "$ARCH"
+    SLICES+=("$(swift build -c release --arch "$ARCH" --show-bin-path)/Bilah")
+done
+mkdir -p build
+BIN=build/Bilah-universal
+lipo -create "${SLICES[@]}" -output "$BIN"
 
 APP=build/Bilah.app
 rm -rf "$APP"
@@ -27,7 +35,8 @@ cp build/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 
 # Helper Now Playing (MediaRemote lewat /usr/bin/perl), lihat Helpers/MediaRemoteBridge.m.
 mkdir -p "$APP/Contents/Frameworks"
-clang -dynamiclib -fobjc-arc -O2 -framework Foundation -framework AppKit \
+clang -dynamiclib -fobjc-arc -O2 -arch arm64 -arch x86_64 -mmacosx-version-min=13.0 \
+    -framework Foundation -framework AppKit \
     -install_name @rpath/libBilahMediaRemote.dylib \
     Helpers/MediaRemoteBridge.m -o "$APP/Contents/Frameworks/libBilahMediaRemote.dylib"
 
@@ -40,4 +49,4 @@ fi
 codesign --force --sign "$SIGN" "$APP/Contents/Frameworks/libBilahMediaRemote.dylib"
 codesign --force --sign "$SIGN" "$APP"
 
-echo "Selesai: $APP (v$VERSION, build $BUILD_NUMBER)"
+echo "Selesai: $APP (v$VERSION, build $BUILD_NUMBER, $(lipo -archs "$APP/Contents/MacOS/Bilah"))"

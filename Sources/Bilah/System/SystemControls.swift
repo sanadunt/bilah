@@ -134,21 +134,32 @@ enum SystemActions {
             requestAccessibility()
             return false
         }
-        guard let cc = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.controlcenter").first
-        else { return false }
-        let app = AXUIElementCreateApplication(cc.processIdentifier)
-        guard let bar = element(app, "AXExtrasMenuBar") else { return false }
+        // macOS 27 memindahkan ikon menu bar sistem ke proses MenuBarAgent dan membungkus tiap item dalam grup;
+        // macOS 13–26 menyimpannya langsung di ControlCenter.
+        for owner in ["com.apple.MenuBarAgent", "com.apple.controlcenter", "com.apple.systemuiserver"] {
+            guard let process = NSRunningApplication.runningApplications(withBundleIdentifier: owner).first else { continue }
+            let app = AXUIElementCreateApplication(process.processIdentifier)
+            AXUIElementSetMessagingTimeout(app, 0.5)
+            guard let bar = element(app, "AXExtrasMenuBar"), let item = find(identifier, in: bar, depth: 3) else { continue }
+            return AXUIElementPerformAction(item, kAXPressAction as CFString) == .success
+        }
+        return false
+    }
+
+    /// Cari elemen dengan AXIdentifier tertentu di bawah `parent` (maks. `depth` lapis).
+    private static func find(_ identifier: String, in parent: AXUIElement, depth: Int) -> AXUIElement? {
         var kids: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(bar, kAXChildrenAttribute as CFString, &kids) == .success,
-              let items = kids as? [AXUIElement] else { return false }
+        guard depth > 0, AXUIElementCopyAttributeValue(parent, kAXChildrenAttribute as CFString, &kids) == .success,
+              let items = kids as? [AXUIElement] else { return nil }
         for item in items {
             var ident: CFTypeRef?
             AXUIElementCopyAttributeValue(item, "AXIdentifier" as CFString, &ident)
-            if ident as? String == identifier {
-                return AXUIElementPerformAction(item, kAXPressAction as CFString) == .success
-            }
+            if ident as? String == identifier { return item }
         }
-        return false
+        for item in items {
+            if let found = find(identifier, in: item, depth: depth - 1) { return found }
+        }
+        return nil
     }
 
     private static func element(_ parent: AXUIElement, _ attribute: String) -> AXUIElement? {

@@ -80,8 +80,11 @@ Tombol `‹` di kiri mengecilkan dashboard. Ikon Bilah di Control Strip memuncul
 
 ## Pasang
 
+Butuh **MacBook Pro dengan Touch Bar** dan **macOS 13 Ventura atau lebih baru**. Satu app untuk Apple Silicon dan Intel (universal), jadi MacBook Pro Touch Bar 2017–2022 bisa. Model 2016 tertahan di macOS 12, jadi belum bisa.
+
 1. Unduh `Bilah.zip` dari [Releases](https://github.com/sanadunt/bilah/releases/latest), ekstrak, lalu pindahkan `Bilah.app` ke folder Applications.
-2. Buka Bilah. Karena app ini tidak dinotarisasi Apple, macOS akan menahannya saat pertama dibuka. Buka System Settings › Privacy & Security, lalu klik **Open Anyway** di bagian bawah. Ini cukup sekali.
+2. Buka Bilah. Karena app ini tidak dinotarisasi Apple, macOS akan menahannya saat pertama dibuka. Buka System Settings › Privacy & Security, lalu klik **Open Anyway** di bagian bawah. Ini cukup sekali. Di macOS 13–14 bisa juga klik kanan `Bilah.app` › **Open** › **Open**.
+   - Kalau muncul "Bilah is damaged" (biasanya setelah dikirim lewat chat/AirDrop), jalankan sekali di Terminal: `xattr -dr com.apple.quarantine /Applications/Bilah.app`, lalu buka lagi.
 3. Pastikan System Settings › Keyboard › Touch Bar Settings › "Touch Bar shows" diset ke **App Controls**.
 
 ## Mengatur

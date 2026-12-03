@@ -85,7 +85,11 @@ final class CalendarService {
     private var observer: NSObjectProtocol?
     var onChange: (() -> Void)?
 
-    static var authorized: Bool { EKEventStore.authorizationStatus(for: .event) == .fullAccess }
+    static var authorized: Bool {
+        let s = EKEventStore.authorizationStatus(for: .event)
+        if #available(macOS 14, *) { return s == .fullAccess }
+        return s == .authorized
+    }
     static var denied: Bool {
         let s = EKEventStore.authorizationStatus(for: .event)
         return s == .denied || s == .restricted
@@ -98,8 +102,11 @@ final class CalendarService {
     }
 
     func requestAccess() {
-        store.requestFullAccessToEvents { [weak self] _, _ in
-            DispatchQueue.main.async { self?.refresh() }
+        let done: (Bool, Error?) -> Void = { [weak self] _, _ in DispatchQueue.main.async { self?.refresh() } }
+        if #available(macOS 14, *) {
+            store.requestFullAccessToEvents(completion: done)
+        } else {
+            store.requestAccess(to: .event, completion: done)
         }
     }
 

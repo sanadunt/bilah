@@ -112,7 +112,7 @@ final class MainWindowController: NSObject, NSWindowDelegate {
         NSApp.setActivationPolicy(.regular)
         dashboard.previewActive = true
         dashboard.refreshNow()
-        NSApp.activate()
+        if #available(macOS 14, *) { NSApp.activate() } else { NSApp.activate(ignoringOtherApps: true) }
         window?.makeKeyAndOrderFront(nil)
     }
 
@@ -120,7 +120,8 @@ final class MainWindowController: NSObject, NSWindowDelegate {
     static func makeWindow(_ root: MainView) -> NSWindow {
         let host = NSHostingController(rootView: root)
         // Judul & toolbar SwiftUI diteruskan ke jendela AppKit (gaya System Settings).
-        host.sceneBridgingOptions = [.title, .toolbars]
+        // (macOS 13 tidak punya ini: judul tetap "Bilah" dan tombol toolbar tidak tampil.)
+        if #available(macOS 14, *) { host.sceneBridgingOptions = [.title, .toolbars] }
         let w = NSWindow(contentViewController: host)
         w.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
         w.toolbarStyle = .unified
